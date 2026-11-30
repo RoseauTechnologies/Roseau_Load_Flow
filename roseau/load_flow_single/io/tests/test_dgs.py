@@ -147,7 +147,6 @@ def test_dgs_regulator_parameters(dgs_regulators_networks_dir):
     # uk = 1 %, pcu = 2 kW (PowerFactory's own rounded r1pu/x1pu: 0.000192/0.009998)
     zb = 20e3**2 / sb
     np.testing.assert_allclose(rp.z2.m / zb, 0.000192 + 0.009998j, atol=1e-6)
-    assert rp.ym.m == 0
 
     # Three single-phase star-connected units (line-to-neutral `Un`, per-unit `pcu`) are the same
     # regulator as the equivalent "Star, 3-phase" one
@@ -191,7 +190,7 @@ def test_dgs_unsupported_regulators(dgs_regulators_networks_dir):
     assert "no automatic tap changing" in e.value.msg
 
 
-def _create_regulator_network(ym: complex = 0j, config: str = "wye") -> rlfs.ElectricalNetwork:
+def _create_regulator_network(config: str = "wye") -> rlfs.ElectricalNetwork:
     levels = {"min_voltage_level": 0.95, "max_voltage_level": 1.05}
     bus0 = rlfs.Bus("Source Bus", nominal_voltage=20e3, geometry=shapely.Point(5.74, 45.18), **levels)
     bus1 = rlfs.Bus("Bus 1", nominal_voltage=20e3, geometry=shapely.Point(5.75, 45.19), **levels)
@@ -199,7 +198,7 @@ def _create_regulator_network(ym: complex = 0j, config: str = "wye") -> rlfs.Ele
     rlfs.VoltageSource("Grid", bus=bus0, voltage=20e3)
     lp = rlfs.LineParameters("LP", z_line=0.3 + 0.35j)
     rlfs.Line("Line", bus1=bus0, bus2=bus1, parameters=lp, length=10)
-    rp = rlfs.RegulatorParameters("RP", sn=8e6, un=20e3, z2=0.05 + 0.5j, ym=ym, u_range=0.1, config=config, alpha=500.0)
+    rp = rlfs.RegulatorParameters("RP", sn=8e6, un=20e3, z2=0.05 + 0.5j, u_range=0.1, config=config, alpha=500.0)
     rlfs.VoltageRegulator(
         "Regulator",
         bus1=bus1,
@@ -234,13 +233,6 @@ def test_to_from_dgs_roundtrip_with_regulator():
     rp, rp2 = en.regulators["Regulator"].parameters, en2.regulators["Regulator"].parameters
     assert rp2.alpha == 500.0  # Kept in the description of the type
     np.testing.assert_allclose(rp2.z2.m, rp.z2.m)
-
-    # The magnetising admittance is kept too, with a warning
-    en = _create_regulator_network(ym=1e-6j)
-    with pytest.warns(UserWarning, match=r"magnetising admittance"):
-        data = en.to_dgs_dict()
-    en2 = rlfs.ElectricalNetwork.from_dgs_dict(data, use_name_as_id=True)
-    assert en2.regulators["Regulator"].parameters.ym.m == 1e-6j
 
 
 def test_to_from_dgs_roundtrip_with_delta_regulator():

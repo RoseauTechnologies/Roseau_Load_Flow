@@ -70,9 +70,9 @@ def typ_voltreg_to_rp(
     """Generate the regulator parameters from the "TypVoltreg" dataframe.
 
     PowerFactory's step-voltage regulator type is read with
-    :meth:`RegulatorParameters.from_power_factory`. The magnetising admittance and the tap
-    smoothing ``alpha`` have no PowerFactory equivalent: they are read from the description of the
-    type (``desc:0``) when it holds roseau-load-flow data.
+    :meth:`RegulatorParameters.from_power_factory`. The tap smoothing ``alpha`` has no PowerFactory
+    equivalent: it is read from the description of the type (``desc:0``) when it holds
+    roseau-load-flow data.
 
     Args:
         typ_voltreg:
@@ -170,20 +170,18 @@ def typ_voltreg_to_rp(
             config=configuration,
         )
 
-        # Extra data of roseau-load-flow (magnetising admittance and alpha)
+        # Extra data of roseau-load-flow (alpha)
         desc = _get(typ_voltreg, fid, "desc:0")
         extra = parse_extra_rlf_data(desc) if isinstance(desc, str) else {}
-        if extra and ("ym" in extra or "alpha" in extra):
-            ym = complex(*extra["ym"]) if "ym" in extra else 0j
+        if "alpha" in extra:
             rp = RegulatorParameters(
                 type_id,
                 sn=rp._sn,
                 un=rp._un,
                 z2=rp._z2,
-                ym=ym,
                 config=rp._config,
                 u_range=rp._u_range,
-                alpha=float(extra.get("alpha", rp._alpha)),
+                alpha=float(extra["alpha"]),
             )
         regulator_params[fid] = rp
 

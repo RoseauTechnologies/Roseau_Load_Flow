@@ -271,9 +271,9 @@ side at the voltage setpoint.
 The voltage regulators of single-phase networks are also exported to DGS
 ({meth}`roseau.load_flow_single.ElectricalNetwork.to_dgs_file`) as Type A step-voltage regulators
 of three independent units, "Star, 3 x 1-phase" or lagging "Closed delta, 3 x 1-phase", with a
-continuous tap changer. The
-magnetising admittance and the `alpha` parameter, which PowerFactory does not model, are stored in
-the description of the regulator types to be read back by `roseau-load-flow`.
+continuous tap changer. The `alpha`
+parameter, which PowerFactory does not model, is stored in the description of the regulator types
+to be read back by `roseau-load-flow`.
 
 ```{note}
 To export step-voltage regulators from PowerFactory, the "Export Definition Folder" used for the DGS

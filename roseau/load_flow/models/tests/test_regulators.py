@@ -22,7 +22,6 @@ def create_network(
     powers: tuple[complex, complex, complex] = (0j, 0j, 0j),
     u_ref: float = 1.0,
     z2: complex = 1e-4,
-    ym: complex = 1e-4j,
     u_range: float = 0.1,
 ) -> rlf.ElectricalNetwork:
     """A minimal radial network: source ─ regulator ─ load, `u_src` being line-to-line magnitudes."""
@@ -35,7 +34,7 @@ def create_network(
         rlf.GroundConnection(id="GC2", ground=ground, element=bus2)
     rlf.PotentialRef("PRef", element=ground)
     rlf.VoltageSource("Src", bus1, voltages=np.array(u_src) / rlf.SQRT3 * rlf.PositiveSequence)
-    rp = rlf.RegulatorParameters("RP", sn=1e6, un=UN, z2=z2, ym=ym, u_range=u_range, config=config)
+    rp = rlf.RegulatorParameters("RP", sn=1e6, un=UN, z2=z2, u_range=u_range, config=config)
     rlf.VoltageRegulator("Reg", bus1, bus2, parameters=rp, u_ref=u_ref, phases=phases)
     rlf.PowerLoad("Load", bus2, powers=powers)
     return rlf.ElectricalNetwork.from_element(bus1)
@@ -44,19 +43,18 @@ def create_network(
 def test_regulator_parameters():
     # The config is required: "wye" and "closed-delta" give different results
     with pytest.raises(TypeError, match=r"missing a required (keyword-only )?argument: 'config'"):
-        rlf.RegulatorParameters("RP", sn=1e6, un=UN, z2=1e-4, ym=1e-4j)  # type: ignore
+        rlf.RegulatorParameters("RP", sn=1e6, un=UN, z2=1e-4)  # type: ignore
 
-    rp = rlf.RegulatorParameters("RP", sn=1e6, un=UN, z2=1e-4, ym=1e-4j, config="wye")
+    rp = rlf.RegulatorParameters("RP", sn=1e6, un=UN, z2=1e-4, config="wye")
     assert rp.config == "wye"
     assert rp.sn.m == 1e6
     assert rp.un.m == UN
     assert rp.z2.m == 1e-4
-    assert rp.ym.m == 1e-4j
     assert rp.u_range == 0.1
     assert rp.alpha == 1000.0
     assert "config='wye'" in repr(rp)
 
-    rp = rlf.RegulatorParameters("RP2", sn=1e6, un=UN, z2=1e-4, ym=0, config="closed-delta")
+    rp = rlf.RegulatorParameters("RP2", sn=1e6, un=UN, z2=1e-4, config="closed-delta")
     assert rp.config == "closed-delta"
 
     # Serialization
@@ -66,10 +64,10 @@ def test_regulator_parameters():
     # Bad values
     for config in ("delta_positive_rotation", "delta_negative_rotation"):
         with pytest.raises(RoseauLoadFlowException) as e:
-            rlf.RegulatorParameters("RP", sn=1e6, un=UN, z2=1e-4, ym=0, config=config)  # type: ignore
+            rlf.RegulatorParameters("RP", sn=1e6, un=UN, z2=1e-4, config=config)  # type: ignore
         assert e.value.code == RoseauLoadFlowExceptionCode.BAD_REGULATOR_CONFIG
     for kwargs in ({"u_range": 0.0}, {"u_range": 1.0}, {"alpha": 0.0}, {"z2": 0.0}, {"sn": 0.0}, {"un": -1.0}):
-        params = {"sn": 1e6, "un": UN, "z2": 1e-4, "ym": 0, "config": "wye"} | kwargs
+        params = {"sn": 1e6, "un": UN, "z2": 1e-4, "config": "wye"} | kwargs
         with pytest.raises(RoseauLoadFlowException) as e:
             rlf.RegulatorParameters("RP", **params)
         assert e.value.code == RoseauLoadFlowExceptionCode.BAD_REGULATOR_PARAMETERS
@@ -78,8 +76,8 @@ def test_regulator_parameters():
 def test_regulator_phases():
     bus1 = rlf.Bus("Bus1", phases="abcn")
     bus2 = rlf.Bus("Bus2", phases="abcn")
-    rp_wye = rlf.RegulatorParameters("RP-wye", sn=1e6, un=UN, z2=1e-4, ym=0, config="wye")
-    rp_delta = rlf.RegulatorParameters("RP-delta", sn=1e6, un=UN, z2=1e-4, ym=0, config="closed-delta")
+    rp_wye = rlf.RegulatorParameters("RP-wye", sn=1e6, un=UN, z2=1e-4, config="wye")
+    rp_delta = rlf.RegulatorParameters("RP-delta", sn=1e6, un=UN, z2=1e-4, config="closed-delta")
 
     # Default phases
     reg = rlf.VoltageRegulator("Reg1", bus1, bus2, parameters=rp_wye)
@@ -118,7 +116,7 @@ def test_regulator_phases():
     # Single-phase parameters
     import roseau.load_flow_single as rlfs
 
-    rp_single = rlfs.RegulatorParameters("RP-single", sn=1e6, un=UN, z2=1e-4, ym=0, config="wye")
+    rp_single = rlfs.RegulatorParameters("RP-single", sn=1e6, un=UN, z2=1e-4, config="wye")
     with pytest.raises(RoseauLoadFlowException):
         rlf.VoltageRegulator("Reg9", bus1, bus2, parameters=rp_single)  # type: ignore
 
@@ -126,7 +124,7 @@ def test_regulator_phases():
 def test_regulator_u_ref():
     bus1 = rlf.Bus("Bus1", phases="abcn")
     bus2 = rlf.Bus("Bus2", phases="abcn")
-    rp = rlf.RegulatorParameters("RP", sn=1e6, un=UN, z2=1e-4, ym=0, config="wye")
+    rp = rlf.RegulatorParameters("RP", sn=1e6, un=UN, z2=1e-4, config="wye")
     reg = rlf.VoltageRegulator("Reg", bus1, bus2, parameters=rp)
     assert reg.u_ref.m == 1.0
     reg.u_ref = 1.02
@@ -151,12 +149,12 @@ def test_update_parameters():
 
     # Same config and range, other impedances: the C++ model is updated in place
     cy_element = reg._cy_element
-    reg.parameters = rlf.RegulatorParameters("RP2", sn=1e6, un=1.01 * UN, z2=1e-3, ym=0, config="wye")
+    reg.parameters = rlf.RegulatorParameters("RP2", sn=1e6, un=1.01 * UN, z2=1e-3, config="wye")
     assert reg._cy_element is cy_element
     assert set(en._parameters["regulator"]) == {"RP2"}
 
     # Another range: the C++ model is rebuilt
-    reg.parameters = rlf.RegulatorParameters("RP3", sn=1e6, un=UN, z2=1e-3, ym=0, u_range=0.05, config="wye")
+    reg.parameters = rlf.RegulatorParameters("RP3", sn=1e6, un=UN, z2=1e-3, u_range=0.05, config="wye")
     assert reg._cy_element is not cy_element
     assert set(en._parameters["regulator"]) == {"RP3"}
 
@@ -232,7 +230,6 @@ def test_from_power_factory():
     assert math.isclose(rp.sn.m, 10392.3e3, rel_tol=1e-6)
     assert rp.un.m == 20e3
     assert math.isclose(rp.u_range, 0.1)
-    assert rp.ym.m == 0
     z_pu = rp.z2.m / (rp.un.m**2 / rp.sn.m)
     assert math.isclose(z_pu.real, 0.000192, abs_tol=1e-6)
     assert math.isclose(z_pu.imag, 0.009998, abs_tol=1e-6)

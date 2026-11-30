@@ -142,11 +142,9 @@ class VoltageRegulator(AbstractBranch["RegulatorSide", "CyVoltageRegulator"]):
         return calculate_voltage_phases(self.phases)
 
     def _update_cy_parameters(self) -> None:
-        """Update the C++ model parameters after a change in u_ref, z2, or ym."""
+        """Update the C++ model parameters after a change in u_ref or z2."""
         if self._cy_initialized:
-            self._cy_element.update_parameters(
-                self._parameters._z2, self._parameters._ym, self._u_ref * self._parameters._un / SQRT3
-            )
+            self._cy_element.update_parameters(self._parameters._z2, self._u_ref * self._parameters._un / SQRT3)
 
     @property
     def parameters(self) -> RegulatorParameters:

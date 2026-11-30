@@ -269,7 +269,6 @@ def network_from_rlf(  # noqa: C901
                 sn=rp_m._sn,
                 un=rp_m._un,
                 z2=rp_m._z2,
-                ym=rp_m._ym,
                 config=rp_m._config,
                 u_range=rp_m._u_range,
                 alpha=rp_m._alpha,

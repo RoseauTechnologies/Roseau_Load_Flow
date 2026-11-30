@@ -92,9 +92,7 @@ def test_from_rlf():  # noqa: C901
         max_voltage_level=1.1,
         geometry=Point(0.0, 5.0),
     )
-    rp_m = rlf.RegulatorParameters(
-        id="RP", sn=250e3, un=400, z2=0.002 + 0.008j, ym=1e-6j, u_range=0.12, alpha=500, config="wye"
-    )
+    rp_m = rlf.RegulatorParameters(id="RP", sn=250e3, un=400, z2=0.002 + 0.008j, u_range=0.12, alpha=500, config="wye")
     rlf.VoltageRegulator(
         id="Reg",
         bus1=bus5_m,
@@ -105,7 +103,7 @@ def test_from_rlf():  # noqa: C901
         geometry=Point(0.0, 4.5),
     )
     bus7_m = rlf.Bus(id="Bus7", phases="abc", nominal_voltage=400)
-    rp2_m = rlf.RegulatorParameters(id="RP2", sn=250e3, un=400, z2=0.002 + 0.008j, ym=0, config="closed-delta")
+    rp2_m = rlf.RegulatorParameters(id="RP2", sn=250e3, un=400, z2=0.002 + 0.008j, config="closed-delta")
     rlf.VoltageRegulator(id="Reg2", bus1=bus5_m, bus2=bus7_m, phases="abc", parameters=rp2_m, u_ref=0.98)
 
     rlf.VoltageSource(id="Src", bus=bus1_m, voltages=20e3)
@@ -277,7 +275,6 @@ def test_from_rlf():  # noqa: C901
         assert np.isclose(rp_s.sn.m, rp_m.sn.m)
         assert np.isclose(rp_s.un.m, rp_m.un.m)
         assert np.isclose(rp_s.z2.m, rp_m.z2.m)
-        assert np.isclose(rp_s.ym.m, rp_m.ym.m)
         assert rp_s.u_range == rp_m.u_range
         assert rp_s.config == rp_m.config
         assert rp_s.alpha == rp_m.alpha
@@ -482,7 +479,7 @@ def test_from_rlf():  # noqa: C901
             )
         elif br_type in ("wye regulator", "closed-delta regulator"):
             config = br_type.removesuffix(" regulator")
-            rp_tmp_m = rlf.RegulatorParameters(id="Tmp RP", sn=10e3, un=400, z2=0.01, ym=0, config=config)
+            rp_tmp_m = rlf.RegulatorParameters(id="Tmp RP", sn=10e3, un=400, z2=0.01, config=config)
             phases = "an" if config == "wye" else "abc"
             rlf.VoltageRegulator(id="Tmp Reg", bus1=bus1_tmp_m, bus2=bus2_tmp_m, phases=phases, parameters=rp_tmp_m)
         rlf.VoltageSource(id="Tmp Src", bus=bus1_tmp_m, voltages=400)

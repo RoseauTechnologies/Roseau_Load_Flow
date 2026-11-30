@@ -8,7 +8,7 @@ from roseau.load_flow.exceptions import RoseauLoadFlowException, RoseauLoadFlowE
 from roseau.load_flow.typing import Complex, Float, Id, JsonDict, QtyOrMag, RegulatorConfig
 from roseau.load_flow.units import Q_, ureg_wraps
 from roseau.load_flow.utils import Identifiable, JsonMixin, pretty_unit, warn_external
-from roseau.load_flow_engine.cy_engine import CySingleVoltageRegulatorBase, CyVoltageRegulator
+from roseau.load_flow_engine.cy_engine import CyVoltageRegulator, CyVoltageRegulatorBase
 
 if TYPE_CHECKING:
     from matplotlib.axes import Axes
@@ -30,7 +30,7 @@ class _RegulatorParametersMixin:
     _u_range: float
     _config: RegulatorConfig
 
-    def _create_cy_tap_calculator(self, u_ref: float) -> CyVoltageRegulator | CySingleVoltageRegulatorBase:
+    def _create_cy_tap_calculator(self, u_ref: float) -> CyVoltageRegulatorBase:
         """Create a C++ regulator unit used to compute the no-load tap ratios."""
         raise NotImplementedError
 
@@ -87,7 +87,7 @@ class _RegulatorParametersMixin:
         z2 = complex(r, np.sqrt(z * z - r * r)) * zb
         return sn, un_ll, z2, float(pc_reg) / 100.0, rp_config
 
-    def _compute_tap(self, u_in: Float, cy_element: CyVoltageRegulator | CySingleVoltageRegulatorBase) -> float:
+    def _compute_tap(self, u_in: Float, cy_element: CyVoltageRegulatorBase) -> float:
         return cy_element.compute_tap(float(u_in) / SQRT3)
 
     def _no_load_voltage_ratio(self, taps: np.ndarray) -> np.ndarray:
@@ -100,9 +100,9 @@ class _RegulatorParametersMixin:
     def compute_tap(self, u_ref: Float, u_in: Float) -> float:
         """Compute the no-load tap ratio for the given source-side voltage magnitude (V).
 
-        This is the steady-state tap of an ideal regulator (no load, no magnetising current) with
-        balanced source-side voltages, the same for all its units. The units of a closed delta act
-        on each other's outputs, so a tap moves the voltages about 1.5 times as much as in a wye.
+        This is the steady-state tap of an ideal regulator (no load) with balanced source-side
+        voltages, the same for all its units. The units of a closed delta act on each other's
+        outputs, so a tap moves the voltages about 1.5 times as much as in a wye.
 
         Args:
             u_ref:
@@ -258,7 +258,7 @@ class RegulatorParameters(_RegulatorParametersMixin, Identifiable, JsonMixin):
     allowed_configs: Final[frozenset[RegulatorConfig]] = frozenset({"wye", "closed-delta"})
     """The allowed configurations of the regulator units: ``"wye"`` and ``"closed-delta"``."""
 
-    @ureg_wraps(None, (None, None, "VA", "V", "ohm", "S", None, None, None))
+    @ureg_wraps(None, (None, None, "VA", "V", "ohm", None, None, None))
     def __init__(
         self,
         id: Id,
@@ -266,7 +266,6 @@ class RegulatorParameters(_RegulatorParametersMixin, Identifiable, JsonMixin):
         sn: QtyOrMag[Float],
         un: QtyOrMag[Float],
         z2: QtyOrMag[Complex],
-        ym: QtyOrMag[Complex],
         config: RegulatorConfig,
         u_range: Float = 0.1,
         alpha: Float = 1000.0,
@@ -287,9 +286,6 @@ class RegulatorParameters(_RegulatorParametersMixin, Identifiable, JsonMixin):
 
             z2:
                 Series impedance of the series winding of each unit (Ω). Must be non-zero.
-
-            ym:
-                Magnetising admittance of the shunt winding of each unit (S).
 
             config:
                 How the units of the regulator are connected: ``"wye"`` or ``"closed-delta"``.
@@ -333,7 +329,6 @@ class RegulatorParameters(_RegulatorParametersMixin, Identifiable, JsonMixin):
         self._sn = float(sn)
         self._un = float(un)
         self._z2 = complex(z2)
-        self._ym = complex(ym)
         self._u_range = float(u_range)
         self._config: RegulatorConfig = config
         self._alpha = float(alpha)
@@ -362,7 +357,7 @@ class RegulatorParameters(_RegulatorParametersMixin, Identifiable, JsonMixin):
         ``Un·In`` of a single-phase unit for the others. Its tap ratio is ``1 + n·dutap`` for a
         Type A regulator, exactly the law of this model, and ``1 / (1 - n·dutap)`` for a Type B
         regulator, approximated by the Type A law (identical at the neutral tap, 1.1 instead of
-        1.111 at the end of a ±10 % range). The magnetising admittance is zero.
+        1.111 at the end of a ±10 % range).
 
         Args:
             id:
@@ -401,12 +396,12 @@ class RegulatorParameters(_RegulatorParametersMixin, Identifiable, JsonMixin):
         sn, un_ll, z2, u_range, rp_config = cls._parse_power_factory_params(
             id, un=un, in_=in_, pc_reg=pc_reg, uk=uk, pcu=pcu, kind=kind, config=config
         )
-        return cls(id, sn=sn, un=un_ll, z2=z2, ym=0.0, u_range=u_range, config=rp_config)
+        return cls(id, sn=sn, un=un_ll, z2=z2, u_range=u_range, config=rp_config)
 
     def __repr__(self) -> str:
         return (
             f"<{type(self).__name__}: id={self.id!r}, sn={self._sn}, un={self._un}, z2={self._z2}, "
-            f"ym={self._ym}, config={self._config!r}, u_range={self._u_range}, alpha={self._alpha}>"
+            f"config={self._config!r}, u_range={self._u_range}, alpha={self._alpha}>"
         )
 
     @property
@@ -423,11 +418,6 @@ class RegulatorParameters(_RegulatorParametersMixin, Identifiable, JsonMixin):
     def z2(self) -> Q_[complex]:
         """Series impedance of the series winding of each unit (Ω)."""
         return Q_(self._z2, "ohm")
-
-    @property
-    def ym(self) -> Q_[complex]:
-        """Magnetising admittance of the shunt winding of each unit (S)."""
-        return Q_(self._ym, "S")
 
     @property
     def u_range(self) -> float:
@@ -450,7 +440,6 @@ class RegulatorParameters(_RegulatorParametersMixin, Identifiable, JsonMixin):
             n=n,
             config=self._config,
             z2=self._z2,
-            ym=self._ym,
             u_ref=self._un * u_ref / SQRT3,
             u_range=self._u_range,
             alpha=self._alpha,
@@ -462,7 +451,6 @@ class RegulatorParameters(_RegulatorParametersMixin, Identifiable, JsonMixin):
             n=3 if self._config == "closed-delta" else 2,
             config=self._config,
             z2=self._z2,
-            ym=self._ym,
             u_ref=self._un * u_ref / SQRT3,
             u_range=self._u_range,
             alpha=self._alpha,
@@ -478,7 +466,6 @@ class RegulatorParameters(_RegulatorParametersMixin, Identifiable, JsonMixin):
             "sn": self._sn,
             "un": self._un,
             "z2": [self._z2.real, self._z2.imag],
-            "ym": [self._ym.real, self._ym.imag],
             "config": self._config,
             "u_range": self._u_range,
             "alpha": self._alpha,
@@ -496,7 +483,6 @@ class RegulatorParameters(_RegulatorParametersMixin, Identifiable, JsonMixin):
             sn=data["sn"],
             un=data["un"],
             z2=complex(*data["z2"]),
-            ym=complex(*data["ym"]),
             config=data["config"],
             u_range=data["u_range"],
             alpha=data["alpha"],

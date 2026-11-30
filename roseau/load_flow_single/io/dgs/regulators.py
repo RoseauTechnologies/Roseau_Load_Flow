@@ -9,7 +9,6 @@ from roseau.load_flow.exceptions import RoseauLoadFlowException, RoseauLoadFlowE
 from roseau.load_flow.io.dgs.regulators import _get, check_elm_voltreg, regulator_geometry, typ_voltreg_to_rp
 from roseau.load_flow.io.dgs.utils import DEFAULT_GPS_COORDS, DGSData, generate_extra_rlf_data, get_id_to_fid_map
 from roseau.load_flow.typing import Id
-from roseau.load_flow.utils import warn_external
 from roseau.load_flow_single.io.dgs.pwf import STA_CUBIC_FID_INDEX, STA_CUBIC_OBJ_ID_INDEX
 from roseau.load_flow_single.models import Bus, RegulatorParameters, VoltageRegulator
 
@@ -72,7 +71,6 @@ def voltreg_to_regulators(
             sn=rp._sn,
             un=rp._un,
             z2=rp._z2,
-            ym=rp._ym,
             config=rp._config,
             u_range=rp._u_range,
             alpha=rp._alpha,
@@ -117,8 +115,8 @@ def rp_to_typ_voltreg(regulator_params: Iterable[RegulatorParameters], fid_count
     whose rated voltage ``Un``, circuit base power ``Sb = Un·In`` and copper losses are those of one
     unit: "Star, 3 x 1-phase" types for the ``"wye"`` parameters (line-to-neutral ``Un``,
     ``Sb = sn / 3``) and lagging "Closed delta, 3 x 1-phase" types for the ``"closed-delta"`` ones
-    (line-to-line ``Un``, ``Sb = sn / √3``). The magnetising admittance and the steepness ``alpha``,
-    which PowerFactory does not model, are stored in the description of the type (``desc:0``).
+    (line-to-line ``Un``, ``Sb = sn / √3``). The steepness ``alpha``, which PowerFactory does not
+    model, is stored in the description of the type (``desc:0``).
     """
     attributes: list[str] = [
         "FID",  # Unique identifier for DGS file
@@ -150,18 +148,12 @@ def rp_to_typ_voltreg(regulator_params: Iterable[RegulatorParameters], fid_count
     ]
     values: list[list[str | float | None]] = []
     for rp in regulator_params:
-        if rp._ym != 0:
-            warn_external(
-                f"The regulator parameters {rp.id!r} have a magnetising admittance {rp._ym} S, which "
-                f"PowerFactory's step-voltage regulator does not model: it is only kept for the DGS "
-                f"import of roseau-load-flow."
-            )
         delta = rp._config == "closed-delta"
         un = rp._un if delta else rp._un / SQRT3  # V, the voltage of a unit
         sb = rp._sn / SQRT3 if delta else rp._sn / 3  # VA, the base power of a unit
         z_pu = rp._z2 / (un**2 / sb)
         pc_reg = rp._u_range * 100.0
-        desc0 = generate_extra_rlf_data({"ym": [rp._ym.real, rp._ym.imag], "alpha": rp._alpha})
+        desc0 = generate_extra_rlf_data({"alpha": rp._alpha})
         values.append(
             [
                 next(fid_counter),  # FID

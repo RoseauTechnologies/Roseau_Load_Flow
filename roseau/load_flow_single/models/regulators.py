@@ -7,7 +7,7 @@ from roseau.load_flow import SQRT3, RoseauLoadFlowException, RoseauLoadFlowExcep
 from roseau.load_flow.typing import Float, Id, JsonDict, QtyOrMag, ResultState
 from roseau.load_flow.units import Q_, ureg_wraps
 from roseau.load_flow.utils import warn_external
-from roseau.load_flow_engine.cy_engine import CySingleVoltageRegulatorBase  # noqa: F401
+from roseau.load_flow_engine.cy_engine import CySingleVoltageRegulator  # noqa: F401
 from roseau.load_flow_single.models.branches import AbstractBranch, AbstractBranchSide
 from roseau.load_flow_single.models.buses import Bus
 from roseau.load_flow_single.models.regulator_parameters import RegulatorParameters
@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 
 @final
-class VoltageRegulator(AbstractBranch["RegulatorSide", "CySingleVoltageRegulatorBase"]):
+class VoltageRegulator(AbstractBranch["RegulatorSide", "CySingleVoltageRegulator"]):
     """Voltage regulator with continuous smooth tap control.
 
     The model parameters are defined using the ``parameters`` argument.
@@ -77,13 +77,9 @@ class VoltageRegulator(AbstractBranch["RegulatorSide", "CySingleVoltageRegulator
         self._connect(bus1, bus2)
 
     def _update_cy_parameters(self) -> None:
-        """Update the C++ model parameters after a change in u_ref, z2, or ym."""
+        """Update the C++ model parameters after a change in u_ref or z2."""
         if self._cy_initialized:
-            self._cy_element.update_parameters(
-                self._parameters._z2,
-                self._parameters._ym,
-                self._u_ref * self._parameters._un / SQRT3,
-            )
+            self._cy_element.update_parameters(self._parameters._z2, self._u_ref * self._parameters._un / SQRT3)
 
     @property
     def parameters(self) -> RegulatorParameters:

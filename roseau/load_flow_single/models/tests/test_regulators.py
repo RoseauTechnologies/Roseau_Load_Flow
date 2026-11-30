@@ -10,7 +10,6 @@ def make_regulator(
     sn: float = 10e3,
     un: float = 400.0,
     z2: complex = 1e-4 + 0j,
-    ym: complex = 1e-4j,
     u_range: float = 0.1,
     alpha: float = 100.0,
     u_ref: float = 1.0,
@@ -18,18 +17,18 @@ def make_regulator(
 ) -> rlfs.VoltageRegulator:
     bus1 = rlfs.Bus(id="bus1")
     bus2 = rlfs.Bus(id="bus2")
-    rp = rlfs.RegulatorParameters(id="rp", sn=sn, un=un, z2=z2, ym=ym, u_range=u_range, alpha=alpha, config="wye")
+    rp = rlfs.RegulatorParameters(id="rp", sn=sn, un=un, z2=z2, u_range=u_range, alpha=alpha, config="wye")
     return rlfs.VoltageRegulator(id="reg", bus1=bus1, bus2=bus2, parameters=rp, u_ref=u_ref, max_loading=max_loading)
 
 
 def test_regulator_parameters():
     # The config is required: "wye" and "closed-delta" give different results
     with pytest.raises(TypeError, match=r"missing a required (keyword-only )?argument: 'config'"):
-        rlfs.RegulatorParameters("RP", sn=1e6, un=400.0, z2=1e-4, ym=0)  # type: ignore
+        rlfs.RegulatorParameters("RP", sn=1e6, un=400.0, z2=1e-4)  # type: ignore
 
-    rp = rlfs.RegulatorParameters("RP", sn=1e6, un=400.0, z2=1e-4, ym=0, config="wye")
+    rp = rlfs.RegulatorParameters("RP", sn=1e6, un=400.0, z2=1e-4, config="wye")
     assert rp.config == "wye"
-    rp = rlfs.RegulatorParameters("RP", sn=1e6, un=400.0, z2=1e-4, ym=0, config="closed-delta")
+    rp = rlfs.RegulatorParameters("RP", sn=1e6, un=400.0, z2=1e-4, config="closed-delta")
     assert rp.config == "closed-delta"
     assert "config='closed-delta'" in repr(rp)
 
@@ -44,13 +43,13 @@ def test_regulator_parameters():
 
     # Bad values
     with pytest.raises(RoseauLoadFlowException) as e:
-        rlfs.RegulatorParameters("RP", sn=1e6, un=400.0, z2=1e-4, ym=0, config="open delta")  # type: ignore
+        rlfs.RegulatorParameters("RP", sn=1e6, un=400.0, z2=1e-4, config="open delta")  # type: ignore
     assert e.value.code == RoseauLoadFlowExceptionCode.BAD_REGULATOR_CONFIG
     assert e.value.msg == (
         "Invalid config 'open delta' for regulator parameters 'RP'. Allowed configs are: ['closed-delta', 'wye']."
     )
     for kwargs in ({"u_range": 0.0}, {"u_range": 1.0}, {"alpha": 0.0}, {"z2": 0.0}, {"sn": 0.0}, {"un": -1.0}):
-        params = {"sn": 1e6, "un": 400.0, "z2": 1e-4, "ym": 0, "config": "wye"} | kwargs
+        params = {"sn": 1e6, "un": 400.0, "z2": 1e-4, "config": "wye"} | kwargs
         with pytest.raises(RoseauLoadFlowException) as e:
             rlfs.RegulatorParameters("RP", **params)
         assert e.value.code == RoseauLoadFlowExceptionCode.BAD_REGULATOR_PARAMETERS
@@ -94,18 +93,18 @@ def test_update_parameters():
 
     # Same config and range, other impedances: the C++ model is updated in place
     cy_element = reg._cy_element
-    reg.parameters = rlfs.RegulatorParameters("RP2", sn=10e3, un=404.0, z2=1e-3, ym=0, alpha=100.0, config="wye")
+    reg.parameters = rlfs.RegulatorParameters("RP2", sn=10e3, un=404.0, z2=1e-3, alpha=100.0, config="wye")
     assert reg._cy_element is cy_element
     assert set(en._parameters["regulator"]) == {"RP2"}
 
     # Another config: the C++ model is rebuilt
-    reg.parameters = rlfs.RegulatorParameters("RP3", sn=10e3, un=400.0, z2=1e-3, ym=0, config="closed-delta")
+    reg.parameters = rlfs.RegulatorParameters("RP3", sn=10e3, un=400.0, z2=1e-3, config="closed-delta")
     assert reg._cy_element is not cy_element
     assert set(en._parameters["regulator"]) == {"RP3"}
 
     # Another range: the C++ model is rebuilt
     cy_element = reg._cy_element
-    rp4 = rlfs.RegulatorParameters("RP4", sn=10e3, un=400.0, z2=1e-3, ym=0, u_range=0.05, config="closed-delta")
+    rp4 = rlfs.RegulatorParameters("RP4", sn=10e3, un=400.0, z2=1e-3, u_range=0.05, config="closed-delta")
     reg.parameters = rp4
     assert reg._cy_element is not cy_element
     assert set(en._parameters["regulator"]) == {"RP4"}

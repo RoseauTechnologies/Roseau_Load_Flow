@@ -94,16 +94,15 @@ align: center
 ## Equations
 
 With $\underline{U_\mathrm{in}}$ and $\underline{U_\mathrm{out}}$ the source-side and load-side
-voltages of a unit relative to its common terminal, the whole leakage impedance $\underline{Z_2}$
-being carried by the series winding and $\underline{Y_m}$ being the magnetising admittance of the
-shunt winding, the currents entering the unit are:
+voltages of a unit relative to its common terminal and the whole leakage impedance
+$\underline{Z_2}$ being carried by the series winding, the currents entering the unit are:
 
 ```{math}
 \left\{
     \begin{aligned}
         \underline{I_\mathrm{out}} &= \frac{\underline{U_\mathrm{out}} - a \cdot \underline{U_\mathrm{in}}}{\underline{Z_2}}
         & \text{(load-side terminal)}\\
-        \underline{I_\mathrm{in}} &= \underline{Y_m} \cdot \underline{U_\mathrm{in}} - a \cdot \underline{I_\mathrm{out}}
+        \underline{I_\mathrm{in}} &= - a \cdot \underline{I_\mathrm{out}}
         & \text{(source-side terminal)}\\
         \underline{I_\mathrm{common}} &= - \left( \underline{I_\mathrm{in}} + \underline{I_\mathrm{out}} \right)
         & \text{(common terminal)}
@@ -138,7 +137,6 @@ The {class}`~roseau.load_flow.RegulatorParameters` define:
   bucked part of that power: $s_n \cdot u_\mathrm{range}$;
 - `un`: the nominal (phase-to-phase) voltage of the regulator (V);
 - `z2`: the series impedance of the series winding of each unit ($\Omega$), non-zero;
-- `ym`: the magnetising admittance of the shunt winding of each unit (S);
 - `config`: how the units are connected, `"wye"` or `"closed-delta"`;
 - `u_range`: the voltage regulation range as a fraction, $\pm 10\,\%$ (`0.1`) by default;
 - `alpha`: the steepness of the softplus functions smoothing the tap bounds, `1000` by default.
@@ -241,7 +239,7 @@ line = rlf.Line(id="line", bus1=bus0, bus2=bus1, parameters=lp, length=0.5)
 
 # A wye voltage regulator (one unit per phase, the neutral is carried through)
 rp = rlf.RegulatorParameters(
-    id="rp", sn=250e3, un=400, z2=0.002 + 0.008j, ym=0, u_range=0.1, config="wye"
+    id="rp", sn=250e3, un=400, z2=0.002 + 0.008j, u_range=0.1, config="wye"
 )
 regulator = rlf.VoltageRegulator(
     id="regulator", bus1=bus1, bus2=bus2, parameters=rp, u_ref=1.0
