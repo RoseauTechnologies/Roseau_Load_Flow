@@ -226,7 +226,7 @@ class _RegulatorParametersMixin:
 
 
 class RegulatorParameters(_RegulatorParametersMixin, Identifiable, JsonMixin):
-    """Parameters that define the electrical model of a multi-phase voltage regulator.
+    r"""Parameters that define the electrical model of a multi-phase voltage regulator.
 
     A voltage regulator is a bank of single-phase *units*, each an autotransformer with an on-load
     tap changer in its series winding. Each unit has its own tap ratio ``a``, which keeps its
@@ -234,7 +234,9 @@ class RegulatorParameters(_RegulatorParametersMixin, Identifiable, JsonMixin):
     ``[1 - u_range, 1 + u_range]``, and stays at its bound otherwise. The control law is the fixed
     point:
 
-        a = softclamp(a · u_ref / |U_out|, 1 - u_range, 1 + u_range)
+    .. math::
+
+        a = \mathrm{softclamp}\left(\frac{a \cdot u_{\mathrm{ref}}}{|U_{\mathrm{out}}|},\; 1 - u_{\mathrm{range}},\; 1 + u_{\mathrm{range}}\right)
 
     where ``softclamp`` is a clamp smoothed with softplus functions of steepness ``alpha``.
 

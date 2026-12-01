@@ -14,15 +14,12 @@
   %
   % Une unité : autotransformateur à prise variable. Arguments : abscisse, ordonnée, étiquette.
   % L'enroulement va de la borne commune en (x,y-1.2) au point haut (x,y). L'entrée arrive à
-  % gauche sur la prise en (x-0.8,y). L'admittance magnétisante Ym part de l'entrée en (x-1.8,y)
-  % et rejoint le fil de la borne commune sous l'enroulement en (x,y-1.5). L'impédance série Z2
-  % va du haut de l'enroulement à la sortie de l'unité en (x+1.6,y).
+  % gauche sur la prise en (x-0.8,y). L'impédance série Z2 va du haut de l'enroulement à la sortie
+  % de l'unité en (x+1.6,y).
   \newcommand{\regulatorunit}[3]{%
     \draw[-{Latex[length=2.5mm]}] ({#1-0.8},#2) -- ({#1-0.12},{#2-0.5});%
     \node[below left] at ({#1-0.5},{#2-0.25}) {#3};%
     \draw ({#1},{#2-1.2}) to[cute inductor] ({#1},#2);%
-    \draw ({#1-1.8},#2) to[generic, l_=$\underline{Y_{\mathrm{m}}}$, *-] ({#1-1.8},{#2-1.5})
-    to[short, -*] ({#1},{#2-1.5});%
     \draw ({#1},#2) to[generic, l=$\underline{Z_2}$] ({#1+1.6},#2);%
   }%
   \pgfmathsetmacro{\r}{0.15};% Rayon des sauts de fils
