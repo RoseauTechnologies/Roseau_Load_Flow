@@ -77,13 +77,9 @@ class VoltageRegulator(AbstractBranch["RegulatorSide", "CySingleVoltageRegulator
         self._connect(bus1, bus2)
 
     def _update_cy_parameters(self) -> None:
-        """Update the C++ model parameters after a change in u_ref, z2, or ym."""
+        """Update the C++ model parameters after a change in u_ref or z2."""
         if self._cy_initialized:
-            self._cy_element.update_parameters(
-                self._parameters._z2,
-                self._parameters._ym,
-                self._u_ref * self._parameters._un / SQRT3,
-            )
+            self._cy_element.update_parameters(self._parameters._z2, self._u_ref * self._parameters._un / SQRT3)
 
     @property
     def parameters(self) -> RegulatorParameters:
@@ -97,7 +93,21 @@ class VoltageRegulator(AbstractBranch["RegulatorSide", "CySingleVoltageRegulator
         self._update_network_parameters(old_parameters=old_parameters, new_parameters=value)
         self._invalidate_network_results()
         self._parameters = value
-        self._update_cy_parameters()
+        if self._cy_initialized:
+            assert old_parameters is not None
+            if (
+                old_parameters._config != value._config
+                or old_parameters._u_range != value._u_range
+                or old_parameters._alpha != value._alpha
+            ):
+                # These parameters are baked in the C++ model, rebuild it
+                if self._network is not None:
+                    self._network._valid = False
+                self._cy_element.disconnect()
+                self._cy_element = value._create_cy_element(u_ref=self._u_ref)
+                self._cy_connect()
+            else:
+                self._update_cy_parameters()
 
     @property
     def u_ref(self) -> Q_[float]:
@@ -192,7 +202,9 @@ class VoltageRegulator(AbstractBranch["RegulatorSide", "CySingleVoltageRegulator
         """The tap ratio applied by the regulator.
 
         A value of 1.05 means the regulator boosted the load-side voltage by 5%; 0.95 means a 5%
-        buck. The tap is bounded to `(1 - u_range, 1 + u_range)`.
+        buck. The tap is bounded to `(1 - u_range, 1 + u_range)`. For a ``"closed-delta"``
+        regulator, it is the tap of each unit, which boosts or bucks the voltage about 1.5 times as
+        much.
         """
         return self._res_tap_getter(warning=True)
 

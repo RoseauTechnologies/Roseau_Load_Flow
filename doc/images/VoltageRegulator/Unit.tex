@@ -31,7 +31,7 @@
   \node[right] at (\xr,\yi) {$\underline{V_{\mathrm{out}}}$};
 
   % Entrée vers la prise de l'autotransformateur
-  \draw (\xl,\yi) to[short,*-*,i=$\underline{I_{\mathrm{in}}}$] (\xy,\yi) -- (\xt-0.8,\yi);%
+  \draw (\xl,\yi) to[short,*-,i=$\underline{I_{\mathrm{in}}}$] (\xy,\yi) -- (\xt-0.8,\yi);%
   \draw[-{Latex[length=2.5mm]}] (\xt-0.8,\yi) -- (\xt-0.12,\yi-0.5);%
   \node[below left] at (\xt-0.5,\yi-0.25) {$a$};%
 
@@ -41,11 +41,10 @@
     (\xz,\yi) to[short,-*,i<=$\underline{I_{\mathrm{out}}}$] (\xr,\yi);%
 
   % Borne commune
-  \draw (\xl,\yc) to[short,*-*,i=$\underline{I_{\mathrm{common}}}$] (\xy,\yc) -- (\xz,\yc);%
+  \draw (\xl,\yc) to[short,*-,i=$\underline{I_{\mathrm{common}}}$] (\xy,\yc) -- (\xz,\yc);%
 
-  % Ym et tensions
-  \draw (\xy,\yi) to[generic, l=$\underline{Y_{\mathrm{m}}}$, v<=$\underline{U_{\mathrm{in}}}$, -]
-    (\xy,\yc);%
+  % Tensions
+  \draw (\xy,\yi) to[open, v<=$\underline{U_{\mathrm{in}}}$] (\xy,\yc);%
   \draw (\xz,\yi) to[open, v<=$\underline{U_{\mathrm{out}}}$] (\xz,\yc);%
 
 \end{tikzpicture}
