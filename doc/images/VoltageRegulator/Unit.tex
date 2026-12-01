@@ -43,6 +43,10 @@
   % Borne commune
   \draw (\xl,\yc) to[short,*-,i=$\underline{I_{\mathrm{common}}}$] (\xy,\yc) -- (\xz,\yc);%
 
+  % Tensions
+  \draw (\xy,\yi) to[open, v<=$\underline{U_{\mathrm{in}}}$] (\xy,\yc);%
+  \draw (\xz,\yi) to[open, v<=$\underline{U_{\mathrm{out}}}$] (\xz,\yc);%
+
 \end{tikzpicture}
 \end{document}
 % Local Variables:
