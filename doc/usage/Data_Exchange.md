@@ -92,6 +92,35 @@ provided by `roseau-load-flow`.
 
 Click on `Execute` to finish the export.
 
+(PowerFactory-External-References)=
+
+#### External references
+
+Projects that reference external types, such as the types of the global DIgSILENT library, are not
+supported: a project must contain all the types that its elements reference for them to be included
+in the DGS export.
+
+To copy the external types into the project, first deactivate the project, then open the Data
+Manager, right-click on the project, hover over `External References` and choose
+`Pack External References` like so:
+
+```{image} /_static/IO/DGS_Pack_External_References.webp
+---
+alt: Screenshot showing PowerFactory's "External References/Pack External References" menu
+width: 700px
+align: center
+---
+```
+
+Use `Check for External References` from the same menu to list the external references of the
+project.
+
+```{warning}
+Packing the external references modifies the project: the external types are copied into the
+project and its elements reference these copies instead. To keep the original project unchanged,
+make a copy of it first and pack the external references of the copy.
+```
+
 ### Import into Roseau Load Flow
 
 To import a PowerFactory network in `roseau-load-flow`, use the
@@ -112,6 +141,11 @@ Please note that there are some limitations in the supported features:
   - _External Grid_ (`ElmXnet`)
   - _Terminal_ (`ElmTerm`)
   - _Cubicle_ (`StaCubic`)
+- **Three-phase networks only**: the terminals must have the `ABC` or `ABC-N` phase technology
+  and the switches must have three phases. Single-phase and two-phase elements are not supported
+  yet (an error is raised);
+- **External types**: the types referenced by the elements must be stored in the project, see
+  [above](PowerFactory-External-References);
 - **Ignored elements**: elements that are not mentioned in the table above are ignored;
 - **Ignored attributes**: functionality that is not yet available in `roseau-load-flow` is ignored;
 - **Earthing of the external grids**: when its terminal has a neutral, the star point of an
@@ -262,18 +296,6 @@ method:
 
 The voltages and taps of the imported regulators match PowerFactory's load flow results, within
 PowerFactory's own regulation tolerance.
-
-Single-phase networks ({class}`roseau.load_flow_single.ElectricalNetwork`) also import the
-step-voltage regulators of the star and closed-delta configurations as
-{class}`roseau.load_flow_single.VoltageRegulator` objects, regulating the voltage of their load
-side at the voltage setpoint.
-
-The voltage regulators of single-phase networks are also exported to DGS
-({meth}`roseau.load_flow_single.ElectricalNetwork.to_dgs_file`) as Type A step-voltage regulators
-of three independent units, "Star, 3 x 1-phase" or lagging "Closed delta, 3 x 1-phase", with a
-continuous tap changer. The `alpha`
-parameter, which PowerFactory does not model, is stored in the description of the regulator types
-to be read back by `roseau-load-flow`.
 
 ```{note}
 To export step-voltage regulators from PowerFactory, the "Export Definition Folder" used for the DGS
