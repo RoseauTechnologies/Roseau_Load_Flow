@@ -191,6 +191,7 @@ alternative to traditional Newton-Raphson algorithms.
 
   A network that does not respect these restrictions raises a `NO_BACKWARD_FORWARD` error; use one
   of the Newton solvers instead.
+
 - **Convergence**: This method may exhibit weaker convergence properties, particularly in scenarios
   involving flexible loads.
 
