@@ -18,12 +18,12 @@ hooks = [
 
 [[repos]]
 repo = "https://github.com/astral-sh/uv-pre-commit"
-rev = "0.13.6"
+rev = "0.13.12"
 hooks = [{ id = "uv-lock" }]
 
 [[repos]]
 repo = "https://github.com/python-jsonschema/check-jsonschema"
-rev = "0.39.0"
+rev = "0.40.0"
 hooks = [
   { id = "check-github-workflows" },
   { id = "check-github-actions" },
@@ -33,17 +33,17 @@ hooks = [
 
 [[repos]]
 repo = "https://github.com/adhtruong/mirrors-typos"
-rev = "v1.51.1"
+rev = "v1.53.0"
 hooks = [{ id = "typos", args = ["--force-exclude"] }]
 
 [[repos]]
 repo = "https://github.com/zizmorcore/zizmor-pre-commit"
-rev = "v1.31.1"
+rev = "v1.33.1"
 hooks = [{ id = "zizmor" }]
 
 [[repos]]
 repo = "https://github.com/astral-sh/ruff-pre-commit"
-rev = "v0.17.3"
+rev = "v0.17.6"
 hooks = [
   { id = "ruff-check", args = ["--fix"] },
   { id = "ruff-format", types_or = ["python", "pyi", "jupyter"] },
@@ -52,12 +52,12 @@ hooks = [
 
 [[repos]]
 repo = "https://github.com/rvben/rumdl-pre-commit"
-rev = "v0.3.2"
+rev = "v0.3.10"
 hooks = [{ id = "rumdl-check" }]
 
 [[repos]]
 repo = "https://github.com/owenlamont/ryl-pre-commit"
-rev = "v0.28.0"
+rev = "v0.30.0"
 hooks = [
   { id = "ryl-check", args = ["--fix", "--strict"] },
   { id = "ryl-format" },
@@ -67,17 +67,17 @@ hooks = [
 
 [[repos]]
 repo = "https://github.com/jolars/badness-pre-commit"
-rev = "v0.28.0"
+rev = "v0.31.0"
 hooks = [{ id = "badness-lint", args = ["--fix"] }, { id = "badness-format" }]
 
 [[repos]]
 repo = "https://github.com/biomejs/pre-commit"
-rev = "v2.6.4"
+rev = "v2.6.9"
 hooks = [{ id = "biome-check", types_or = ["json", "html", "css"], files = ".*" }]
 
 [[repos]]
 repo = "https://github.com/tombi-toml/tombi-pre-commit"
-rev = "v1.9.8"
+rev = "v1.11.4"
 hooks = [{ id = "tombi-format" }, { id = "tombi-lint" }]
 
 [[repos]]
