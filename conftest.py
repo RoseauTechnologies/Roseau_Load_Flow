@@ -95,7 +95,8 @@ def patch_engine(request):
 
     if "no_patch_engine" in request.keywords:
         # A real load flow must be solved in this test.
-        if os.getenv("ROSEAU_LOAD_FLOW_LICENSE_KEY") is None:  # pragma: no-cover
+        # Empty in CI runs without access to the secret (e.g. Dependabot pull requests)
+        if not os.getenv("ROSEAU_LOAD_FLOW_LICENSE_KEY"):  # pragma: no-cover
             pytest.skip(
                 reason="This test requires a license key. Please set ROSEAU_LOAD_FLOW_LICENSE_KEY in your environment."
             )
