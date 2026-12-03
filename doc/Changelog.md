@@ -29,6 +29,15 @@ valid: it is temporarily replaced by the trial license, with a warning. Please r
 environment or code.
 ```
 
+- {gh-pr}`529` Update the bundled DGS "Export Definition Folder" `DGS-RLF.pfd` (see
+  `ElectricalNetwork.dgs_export_definition_folder_path()`). It now exports the step-voltage
+  regulators (`ElmVoltreg`) and their types (`TypVoltreg`), which are needed to import the voltage
+  regulators added in {gh-pr}`515`. It also exports other PowerFactory classes and more attributes
+  of the classes it already exported. These are not used by `roseau-load-flow` yet and are added for
+  future improvements of the DGS import. If you imported the previous version of this file into your
+  PowerFactory projects, replace it with the new one and select it again in the "Variable Sets"
+  field of the "DGS-Export" window: the DGS files exported with the previous version do not contain
+  the step-voltage regulators.
 - {gh-pr}`515` Add the **experimental** multi-phase voltage regulators `rlf.VoltageRegulator` and
   `rlf.RegulatorParameters`: a bank of single-phase autotransformers with on-load tap changers that
   keep the voltage of the load side at `u_ref`. The units are connected in wye or in closed delta
