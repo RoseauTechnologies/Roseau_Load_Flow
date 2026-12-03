@@ -19,6 +19,52 @@ og:description: See what's new in the latest release of Roseau Load Flow !
 
 # Changelog
 
+## Version 0.17.0
+
+```{important}
+No license key is needed anymore to solve networks containing up to 50 buses: when no license key is
+provided, the free trial license is used automatically. It is verified offline, without any
+internet connection. The public license key previously given in the documentation is no longer
+valid: it is temporarily replaced by the trial license, with a warning. Please remove it from your
+environment or code.
+```
+
+- {gh-pr}`529` Update the bundled DGS "Export Definition Folder" `DGS-RLF.pfd` (see
+  `ElectricalNetwork.dgs_export_definition_folder_path()`). It now exports the step-voltage
+  regulators (`ElmVoltreg`) and their types (`TypVoltreg`), which are needed to import the voltage
+  regulators added in {gh-pr}`515`. It also exports other PowerFactory classes and more attributes
+  of the classes it already exported. These are not used by `roseau-load-flow` yet and are added for
+  future improvements of the DGS import. If you imported the previous version of this file into your
+  PowerFactory projects, replace it with the new one and select it again in the "Variable Sets"
+  field of the "DGS-Export" window: the DGS files exported with the previous version do not contain
+  the step-voltage regulators.
+- {gh-pr}`515` Add the **experimental** multi-phase voltage regulators `rlf.VoltageRegulator` and
+  `rlf.RegulatorParameters`: a bank of single-phase autotransformers with on-load tap changers that
+  keep the voltage of the load side at `u_ref`. The units are connected in wye or in closed delta
+  (`config` parameter). The taps are available with `ElectricalNetwork.res_regulators_taps` and
+  the other results with `ElectricalNetwork.res_regulators`. The step-voltage regulators of
+  PowerFactory DGS files are also imported, and `RegulatorParameters.from_power_factory` creates
+  regulator parameters from a PowerFactory step-voltage regulator type. See the
+  [Voltage Regulator](models/VoltageRegulator.md) page.
+- {gh-pr}`521` Fix a bug in warm start not being respected when changing the solver
+- {gh-pr}`519` Add the `License.offline` property, `True` for licenses verified offline such as the
+  free trial license, and the `PUBLIC_LICENSE_KEY` constant, the key of the free trial license.
+- {gh-pr}`520` The DGS import now earths the star point of the external grids (`ElmXnet`) as
+  PowerFactory does: when its terminal has a neutral, an earthed star point (`cgnd`) connected to
+  the neutral of the terminal (`iintgnd`) earths this neutral, and a star point not connected to it
+  gives the voltage source its own floating neutral, earthed directly. The neutral of the source
+  terminal of LV networks is thus now earthed, which brings their voltages much closer to
+  PowerFactory's.
+- {gh-pr}`518` {gh-issue}`517` The experimental backward-forward solver now raises a
+  `NO_BACKWARD_FORWARD` error for networks it cannot solve correctly instead of failing to converge
+  or, worse, converging to wrong results: networks with more than one voltage source, with a
+  potential reference that is not at the bus where its galvanic section is fed, or with a ground
+  connected more than once to the same galvanic section.
+- Simplify the shunt line model by directly using the self
+  ($\underline{Z}^{-1} + \frac{1}{2} \underline{Y}$) and mutual ($-\underline{Z}^{-1}$) admittance
+  matrices, which are the same on both sides of the line, reducing the number of matrices to store
+  and improving the numerical accuracy.
+
 ## Version 0.16.0
 
 - Add support for Python 3.15 and the free-threaded Python 3.15t.
@@ -589,51 +635,69 @@ solver.
 ## Version 0.10.0
 
 - A wheel for Python 3.13 is available.
+
 - The wheels for Windows are now available. The problem was the same as the one of the
   [issue 28551](https://github.com/matplotlib/matplotlib/issues/28551) of the Matplotlib repository.
+
 - {gh-pr}`237` Improvements of the Sphinx configuration.
+
 - {gh-pr}`262` Raise a proper error when a transformer is defined with null impedance.
+
 - {gh-pr}`259` The cache of the license object was not reset after the activation of a new license
   key.
+
 - {gh-pr}`258` {gh-pr}`261` {gh-pr}`263` Add basic plotting functionality in the new
   `roseau.load_flow.plotting` module. The `plot_interactive_map` function plots an electrical
   network on an interactive map using the folium library and the `plot_voltage_phasors` function
   plots the voltage phasors of a bus, load or source in the complex plane. The revamped plotting
   section of the documentation demonstrates the plotting functionalities available in Roseau Load
   Flow with examples.
+
 - {gh-pr}`258` The documentation gained a new "advanced" section with a page on floating neutrals
   and a page on potential references.
+
 - {gh-pr}`257` {gh-issue}`252` Updates to the `LineParameters` class:
   - The method `from_name_lv`, deprecated since version 0.6, has been removed. It can be easily
     replaced by the `from_geometry` method.
   - The method `from_name_mv` is deprecated. A new method `from_coiffier_model` is added with the
     same functionality and more flexibility. The new method computes the ampacity of the line based
     on Coiffier's model and works with different numbers of phases.
+
 - {gh-pr}`256` {gh-issue}`250`:
   - Accept scalar values for the `powers`, `currents`, `impedances` parameters of the load classes.
   - Add `rlf.PositiveSequence`, `rlf.NegativeSequence` and `rlf.ZeroSequence` vectors for easier
     creation of balanced quantities.
+
 - {gh-pr}`255` Update the figures of loads and of voltage sources in the documentation to be
   compliant with the work of {gh-pr}`249`.
+
 - {gh-pr}`254` {gh-issue}`251` Allow passing multiple phases to potential references. The `phase`
   attribute of the `PotentialRef` is replaced by `phases`.
+
 - {gh-pr}`249` {gh-issue}`248` Accept scalar values for the `voltages` parameter of the
   `VoltageSource` class.
+
 - {gh-pr}`247` Add `connect_neutral` parameter to the loads and sources constructor to specify if
   the neutral is to be connected to the bus's neutral or to be left floating. This allows loads
   connected to the same bus to have different neutral connections. The default behavior remains the
   same as before where the neutral is connected when the bus has a neutral and floating otherwise.
+
 - {gh-pr}`246` Improvements to the `rlf.converters` module:
   - Fix `series_phasor_to_sym` function with series that have different phases per element.
   - Make `calculate_voltages` take array-like potentials.
   - Improve typing of several functions.
+
 - {gh-pr}`245` {gh-issue}`244` Fix the `LineParameters.from_geometry` method to not crash when
   passed `unknown` insulator type or `None`.
+
 - Add `res_voltages` to the `VoltageSource` class for symmetry with the other elements.
   `res_voltages` is always equal to the supplied `voltages` for a voltage source.
+
 - {gh-pr}`243` Fix cross-sectional area of DGS line types created from line elements and special
   case invalid PwF line geographical coordinates table.
+
 - {gh-pr}`240` Add tests for switches imported from DGS and improve warning and error messages.
+
 - {gh-pr}`235` **BREAKING CHANGE**: The constructor of the class `ElectricalNetwork` has changed:
   - it accepts keyword arguments only.
   - it accepts the arguments `lines`, `transformers` and `switches` in replacement of the argument
@@ -643,7 +707,9 @@ solver.
       and `res_switches` methods instead.
     - the field `branches` does not exist anymore. Please use the fields `lines`, `transformers` and
       `switches`.
+
 - {gh-pr}`235` Move the `Switch` class into its own file `roseau/load_flow/models/switches.py`.
+
 - {gh-pr}`235` {gh-pr}`239` The JSON file format number is upgraded to the version 2. All the files
   in version 0 or 1 can still be read. Please upgrade them manually using the following code:
 
@@ -654,15 +720,21 @@ solver.
 
 - {gh-pr}`235` The method `results_to_dict` now accepts the keyword-only argument `full` which
   allows the export of all the results of an element.
+
 - {gh-pr}`235` Solve a bug concerning the accessors to the flexible powers result of flexible power
   loads. An unwanted error was raised.
+
 - {gh-pr}`235` Replace the occurrences of the `str.find` method by the `str.index` function.
+
 - {gh-pr}`235` The method `to_graph` of the class `ElectricalNetwork` now retrieves a graph with
   additional data store in the edges depending on the edge type: line, transformer or switch.
+
 - {gh-pr}`242` Add optional data to the `TransformerParameters` class: manufacturer, efficiency and
   range.
+
 - {gh-pr}`242` Fixed a bug in the unit of `q_min` and `q_max` in the constructor of
   `FlexibleParameter`.
+
 - {gh-pr}`242` Add equality operator for the classes `FlexibleParameter`, `Control` and
   `Projection`.
 

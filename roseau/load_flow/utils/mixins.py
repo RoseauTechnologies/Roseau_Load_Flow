@@ -193,6 +193,7 @@ class ToJsonMixin(metaclass=ABCMeta):
                 "lines": [line1_dict, line2_dict, ...],
                 "transformers": [transformer1_dict, transformer2_dict, ...],
                 "switches": [switch1_dict, switch2_dict, ...],
+                "regulators": [regulator1_dict, regulator2_dict, ...],
                 "loads": [load1_dict, load2_dict, ...],
                 "sources": [source1_dict, source2_dict, ...],
                 "grounds": [ground1_dict, ground2_dict, ...],
@@ -655,6 +656,7 @@ class AbstractNetwork(RLFObject, JsonMixin, CatalogueMixin[JsonDict], Generic[_E
         self._elements: list[_E_co] = []
         self._has_loop = False
         self._has_floating_neutral = False
+        self._backward_forward_error: str | None = None
         self._check_validity(constructed=True)
         self._create_network()
         self._valid = True
@@ -708,13 +710,12 @@ class AbstractNetwork(RLFObject, JsonMixin, CatalogueMixin[JsonDict], Generic[_E
             "switches": elements_by_type["switch"],
             "loads": elements_by_type["load"],
             "sources": elements_by_type["source"],
+            "regulators": elements_by_type["regulator"],
         }
         if cls.is_multi_phase:
             elements_kwargs["potential_refs"] = elements_by_type["potential ref"]
             elements_kwargs["grounds"] = elements_by_type["ground"]
             elements_kwargs["ground_connections"] = elements_by_type["ground connection"]
-        else:
-            elements_kwargs["regulators"] = elements_by_type["regulator"]
         return cls(**elements_kwargs, name=name, crs=crs)
 
     def solve_load_flow(
@@ -731,9 +732,10 @@ class AbstractNetwork(RLFObject, JsonMixin, CatalogueMixin[JsonDict], Generic[_E
         network (e.g. ``print(net.res_buses``). To get the results for a specific element, use the
         `res_` properties on the element (e.g. ``print(net.buses["bus1"].res_potentials)``.
 
-        You need to activate the license before calling this method. You may set the environment
-        variable ``ROSEAU_LOAD_FLOW_LICENSE_KEY`` to your license key and it will be picked
-        automatically when calling this method. See the :ref:`license` page for more information.
+        You may activate your license before calling this method, or set the environment variable
+        ``ROSEAU_LOAD_FLOW_LICENSE_KEY`` to your license key and it will be picked automatically
+        when calling this method. Without any license key, the free trial license is used: it is
+        limited to networks of up to 50 buses. See the :ref:`license` page for more information.
 
         Args:
             max_iterations:
@@ -756,7 +758,8 @@ class AbstractNetwork(RLFObject, JsonMixin, CatalogueMixin[JsonDict], Generic[_E
                   classical Newton-Raphson method. This is the default.
                 - ``backward_forward``: the *Backward-Forward Sweep* method. It usually executes
                   faster than the other approaches but may exhibit weaker convergence properties. It
-                  does not support meshed networks or floating neutrals.
+                  does not support meshed networks, floating neutrals, multiple sources or potential
+                  references not attached to the root buses.
 
             solver_params:
                 A dictionary of parameters used by the solver. Available parameters depend on the
@@ -773,7 +776,11 @@ class AbstractNetwork(RLFObject, JsonMixin, CatalogueMixin[JsonDict], Generic[_E
         # Update solver
         if solver != self._solver.name:
             solver_params = solver_params if solver_params is not None else {}
+            previous_solver = self._solver
             self._solver = AbstractSolver.from_dict(data={"name": solver, "params": solver_params}, network=self)
+            if warm_start:
+                # A new solver starts from the initial potentials, continue from the previous solver instead
+                self._solver.variables = previous_solver.variables
         elif solver_params is not None:
             self._solver.update_params(solver_params)
 
@@ -1151,7 +1158,9 @@ class AbstractNetwork(RLFObject, JsonMixin, CatalogueMixin[JsonDict], Generic[_E
                             else current_vn * e.parameters._uhv / e.parameters._ulv
                         )
                     buses.append((other_bus, other_vn))
-                elif isinstance(e, (rlf.Line, rlf.Switch, rlfs.Line, rlfs.Switch, rlfs.VoltageRegulator)):
+                elif isinstance(
+                    e, (rlf.Line, rlf.Switch, rlf.VoltageRegulator, rlfs.Line, rlfs.Switch, rlfs.VoltageRegulator)
+                ):
                     other_bus = e.bus2 if e.bus1.id == current_bus.id else e.bus1
                     other_vn = nominal_voltages.get(other_bus.id, current_vn)
                     buses.append((other_bus, other_vn))

@@ -37,6 +37,8 @@ The following components are currently supported:
 | ElmTr2     | 2-Winding Transformer      | Transformer              |
 | TypTr2     | 2-Winding Transformer Type | TransformerParameters    |
 | ElmCoup    | Switch                     | Switch                   |
+| ElmVoltreg | Step-Voltage Regulator     | VoltageRegulator         |
+| TypVoltreg | Step-Voltage Regulator Type | RegulatorParameters     |
 | ElmLne     | Line/Cable                 | Line                     |
 | TypLne     | Line/Cable Type            | LineParameters           |
 | ElmLodLV   | Load, low voltage          | PowerLoad (P>=0)         |
@@ -90,6 +92,35 @@ provided by `roseau-load-flow`.
 
 Click on `Execute` to finish the export.
 
+(PowerFactory-External-References)=
+
+#### External references
+
+Projects that reference external types, such as the types of the global DIgSILENT library, are not
+supported: a project must contain all the types that its elements reference for them to be included
+in the DGS export.
+
+To copy the external types into the project, first deactivate the project, then open the Data
+Manager, right-click on the project, hover over `External References` and choose
+`Pack External References` like so:
+
+```{image} /_static/IO/DGS_Pack_External_References.webp
+---
+alt: Screenshot showing PowerFactory's "External References/Pack External References" menu
+width: 700px
+align: center
+---
+```
+
+Use `Check for External References` from the same menu to list the external references of the
+project.
+
+```{warning}
+Packing the external references modifies the project: the external types are copied into the
+project and its elements reference these copies instead. To keep the original project unchanged,
+make a copy of it first and pack the external references of the copy.
+```
+
 ### Import into Roseau Load Flow
 
 To import a PowerFactory network in `roseau-load-flow`, use the
@@ -110,9 +141,18 @@ Please note that there are some limitations in the supported features:
   - _External Grid_ (`ElmXnet`)
   - _Terminal_ (`ElmTerm`)
   - _Cubicle_ (`StaCubic`)
+- **Three-phase networks only**: the terminals must have the `ABC` or `ABC-N` phase technology
+  and the switches must have three phases. Single-phase and two-phase elements are not supported
+  yet (an error is raised);
+- **External types**: the types referenced by the elements must be stored in the project, see
+  [above](PowerFactory-External-References);
 - **Ignored elements**: elements that are not mentioned in the table above are ignored;
-- **Ignored attributes**: functionality that is not yet available in `roseau-load-flow` is ignored.
-  This includes the state of the switches (switches are considered to be always closed);
+- **Ignored attributes**: functionality that is not yet available in `roseau-load-flow` is ignored;
+- **Earthing of the external grids**: when its terminal has a neutral, the star point of an
+  external grid is earthed (`cgnd`) through the neutral of its terminal if it is connected to it
+  (`iintgnd`), as in PowerFactory. Otherwise, the voltage source has its own floating neutral,
+  earthed directly if its star point is earthed;
+- **Step-voltage regulators**: see [below](PowerFactory-Regulators).
 
 ### Lines and Transformers
 
@@ -214,6 +254,52 @@ The data on these two screenshots translate to:
 ...     curmg=rlf.Q_(0.333343, "%"),  # Magnetizing Impedance - No Load Current, "Load Flow"
 ...     pfe=rlf.Q_(1.05, "kW"),  # Magnetizing Impedance - No Load Losses, "Load Flow"
 ... )
+```
+
+(PowerFactory-Regulators)=
+
+#### Voltage regulators
+
+PowerFactory's step-voltage regulators (`ElmVoltreg`) and their types (`TypVoltreg`) are imported as
+{class}`~roseau.load_flow.VoltageRegulator` and {class}`~roseau.load_flow.RegulatorParameters`
+objects:
+
+- the "Star, 3-phase" and "Star, 3 x 1-phase" configurations give `"wye"` regulators with the
+  phases `"abcn"`, which need a neutral on both of their terminals. The star point of the regulator
+  is earthed (`cgnd`) through its source-side neutral. The single tap controller of the "Star,
+  3-phase" configuration is read as three independent units, with a warning;
+- the "Closed delta, 3 x 1-phase" configuration gives `"closed-delta"` regulators with the phases
+  `"abc"`. Only the lagging connection is modelled: a leading closed delta is imported as a lagging
+  one, with a warning;
+- every unit regulates its own voltage at the voltage setpoint (`usetp`), its tap being continuous.
+  Ganged taps, discrete tap changers, line drop compensation and reverse power operation are not
+  modelled (a warning is emitted). The open-delta configuration and the regulators without
+  automatic tap changing are not supported (an error is raised);
+- a Type B regulator is approximated with the tap ratio law of a Type A regulator, with a warning.
+
+To create regulator parameters from a PowerFactory Step-Voltage Regulator Type (`TypVoltreg`)
+object, use the
+{meth}`RegulatorParameters.from_power_factory() <roseau.load_flow.RegulatorParameters.from_power_factory>`
+method:
+
+```pycon
+>>> rp = rlf.RegulatorParameters.from_power_factory(
+...     id="Step-Voltage Regulator Type",
+...     un=rlf.Q_(20, "kV"),  # Rated Voltage
+...     in_=rlf.Q_(300, "A"),  # Rated Current
+...     pc_reg=rlf.Q_(10, "%"),  # Voltage Regulation Range (+/-)
+...     uk=rlf.Q_(1, "%"),  # Short-Circuit Voltage
+...     pcu=rlf.Q_(2, "kW"),  # Copper Losses (of each unit)
+...     config="Closed delta, 3 x 1-phase",  # Configuration (lagging connection)
+... )
+```
+
+The voltages and taps of the imported regulators match PowerFactory's load flow results, within
+PowerFactory's own regulation tolerance.
+
+```{note}
+To export step-voltage regulators from PowerFactory, the "Export Definition Folder" used for the DGS
+export must contain the `ElmVoltreg` and `TypVoltreg` classes.
 ```
 
 ## OpenDSS

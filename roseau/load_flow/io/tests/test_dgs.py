@@ -294,3 +294,141 @@ def test_use_name_as_id(dgs_networks_dir, tmp_path):
         ElectricalNetwork.from_dgs_file(bad_path, use_name_as_id=True)
     assert e.value.code == RoseauLoadFlowExceptionCode.DGS_NON_UNIQUE_NAME
     assert e.value.msg == "ElmLne has non-unique loc_name values, cannot use them as IDs."
+
+
+@pytest.mark.parametrize(
+    ("iintgnd", "cgnd", "floating_neutral", "earthed_element"),
+    (
+        pytest.param(1, 0, False, "Bus", id="connected-earthed"),
+        pytest.param(1, 1, False, None, id="connected-not-earthed"),
+        pytest.param(0, 0, True, "VoltageSource", id="separate-earthed"),
+        pytest.param(0, 1, True, None, id="separate-not-earthed"),
+    ),
+)
+def test_dgs_external_grid_star_point(dgs_networks_dir, iintgnd, cgnd, floating_neutral, earthed_element):
+    data = json.loads((dgs_networks_dir / "LV_Line.json").read_text())
+    xnet = data["ElmXnet"]
+    xnet["Attributes"].append("cgnd")
+    iintgnd_index = xnet["Attributes"].index("iintgnd")
+    for values in xnet["Values"]:
+        values[iintgnd_index] = iintgnd
+        values.append(cgnd)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        en = ElectricalNetwork.from_dgs_dict(data, use_name_as_id=True)
+    source = en.sources["LV source"]
+    assert source.has_floating_neutral is floating_neutral
+    earthed = [
+        type(gc.element).__name__
+        for gc in en.ground_connections.values()
+        if gc.element is source or gc.element is source.bus
+    ]
+    assert earthed == ([earthed_element] if earthed_element else [])
+
+
+def test_dgs_regulator_shapes_and_earthing(dgs_regulators_networks_dir):
+    def read(name: str) -> ElectricalNetwork:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return ElectricalNetwork.from_dgs_file(
+                dgs_regulators_networks_dir / "multi" / f"{name}.json", use_name_as_id=True
+            )
+
+    # Star: phases "abcn", wye connection
+    en = read("Star_3x1_103")
+    regulator = en.regulators["Step-Voltage Regulator"]
+    assert regulator.phases == "abcn"
+    assert regulator.parameters.config == "wye"
+    assert regulator.u_ref.m == 1.03
+    assert regulator.parameters.id == "Step-Voltage Regulator Type"
+    np.testing.assert_allclose(regulator.parameters.sn.m, np.sqrt(3) * 20e3 * 300, rtol=1e-6)  # Un is rounded
+    np.testing.assert_allclose(regulator.parameters.un.m, 20e3, rtol=1e-6)
+    assert regulator.parameters.u_range == 0.1
+
+    # Closed deltas
+    en = read("Closed_Delta_Lagging_103")
+    regulator = en.regulators["Step-Voltage Regulator"]
+    assert regulator.phases == "abc"
+    assert regulator.parameters.config == "closed-delta"
+    assert not en.ground_connections  # Three-wire network
+
+    # A leading closed delta is read as a lagging one
+    with pytest.warns(UserWarning, match=r"leading closed delta, which is not supported"):
+        en = ElectricalNetwork.from_dgs_file(
+            dgs_regulators_networks_dir / "multi" / "Closed_Delta_Leading_103.json", use_name_as_id=True
+        )
+    assert en.regulators["Step-Voltage Regulator"].parameters.config == "closed-delta"
+
+    # `iintgnd = 1`: the external grid earths the neutral of its bus, the regulator its own
+    # source-side neutral
+    en = read("Star_3x1_103_Unbalanced")
+    earthed = sorted((gc.element.id, gc.phase) for gc in en.ground_connections.values())
+    assert earthed == [("Terminal1", "n"), ("Terminal2", "n")]
+
+    # `iintgnd = 0`: the external grid earths its own floating neutral, the neutral of its bus is
+    # only earthed by the regulator
+    en = read("Star_3x1_103_Unbalanced_Separate_Star_Point")
+    source = en.sources["External Grid"]
+    assert source.has_floating_neutral
+    earthed = sorted((type(gc.element).__name__, gc.element.id) for gc in en.ground_connections.values())
+    assert earthed == [("Bus", "Terminal2"), ("VoltageSource", "External Grid")]
+
+
+def test_dgs_unsupported_regulators(dgs_regulators_networks_dir):
+    # Fixed taps (no automatic tap changing)
+    with pytest.raises(RoseauLoadFlowException) as e:
+        ElectricalNetwork.from_dgs_file(dgs_regulators_networks_dir / "multi" / "Closed_Delta_Lagging_Fixed_Tap.json")
+    assert e.value.code == RoseauLoadFlowExceptionCode.DGS_NOT_SUPPORTED
+    assert "no automatic tap changing" in e.value.msg
+
+    data = json.loads((dgs_regulators_networks_dir / "multi" / "Closed_Delta_Lagging_103.json").read_text())
+    config_index = data["TypVoltreg"]["Attributes"].index("config")
+
+    # An open delta
+    data_open_delta = copy.deepcopy(data)
+    data_open_delta["TypVoltreg"]["Values"][0][config_index] = 4
+    with pytest.raises(RoseauLoadFlowException) as e:
+        ElectricalNetwork.from_dgs_dict(data_open_delta)
+    assert e.value.code == RoseauLoadFlowExceptionCode.DGS_NOT_SUPPORTED
+    assert "configuration 4" in e.value.msg
+
+    # A star regulator on terminals without neutral
+    data_star = copy.deepcopy(data)
+    data_star["TypVoltreg"]["Values"][0][config_index] = 2
+    with pytest.raises(RoseauLoadFlowException) as e:
+        ElectricalNetwork.from_dgs_dict(data_star)
+    assert e.value.code == RoseauLoadFlowExceptionCode.DGS_BAD_PHASE_TECHNOLOGY
+
+    # An unknown closed delta connection
+    data_bad_connection = copy.deepcopy(data)
+    data_bad_connection["TypVoltreg"]["Values"][0][data["TypVoltreg"]["Attributes"].index("cldeltacn")] = 2
+    with pytest.raises(RoseauLoadFlowException) as e:
+        ElectricalNetwork.from_dgs_dict(data_bad_connection)
+    assert e.value.code == RoseauLoadFlowExceptionCode.DGS_NOT_SUPPORTED
+    assert "unknown closed delta connection 2" in e.value.msg
+
+
+@pytest.mark.no_patch_engine
+@pytest.mark.parametrize("name", ("LV_Line", "LV_network"))
+def test_dgs_external_grid_earthing(dgs_networks_dir, name):
+    """The earthed star point of the external grid earths the neutral of its terminal (as in
+    PowerFactory): the voltages match PowerFactory's."""
+    path = dgs_networks_dir / f"{name}.json"
+    data = json.loads(path.read_text())
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        en = ElectricalNetwork.from_dgs_file(path, use_name_as_id=True)
+    assert any(gc.element.id == next(iter(en.sources.values())).bus.id for gc in en.ground_connections.values())
+    try:
+        en.solve_load_flow()
+    except RoseauLoadFlowException as e:
+        if e.code == RoseauLoadFlowExceptionCode.LICENSE_ERROR:
+            pytest.skip(e.msg)
+        raise
+    terms = data["ElmTerm"]
+    for values in terms["Values"]:
+        term = dict(zip(terms["Attributes"], values, strict=True))
+        base = term["uknom"] * 1e3 / np.sqrt(3)
+        expected = np.array([complex(term[f"m:ur:{p}"] or 0, term[f"m:ui:{p}"] or 0) for p in "ABC"])
+        actual = en.buses[term["loc_name"]].res_potentials.m[:3] / base
+        npt.assert_allclose(actual, expected, atol=1e-4, err_msg=term["loc_name"])

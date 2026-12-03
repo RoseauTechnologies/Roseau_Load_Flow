@@ -1,4 +1,5 @@
 import cmath
+import contextlib
 import itertools as it
 import json
 import re
@@ -1008,7 +1009,7 @@ def test_propagate_nominal_voltages(all_elements_network):
     bus1 = Bus(id="bus1")
     bus2 = Bus(id="bus2")
     VoltageSource(id="vs", bus=bus1, voltage=21e3)
-    rp = RegulatorParameters(id="r1", un=20.5e3, sn=100e3, z2=1e-2, ym=1e-3j)
+    rp = RegulatorParameters(id="r1", un=20.5e3, sn=100e3, z2=1e-2, config="wye")
     VoltageRegulator(id="r1", bus1=bus1, bus2=bus2, parameters=rp)
     en = ElectricalNetwork.from_element(bus1)
     nominal_voltages = en._get_nominal_voltages()
@@ -1680,8 +1681,8 @@ def test_duplicate_regulator_parameters_id():
     bus1 = Bus("Bus 1")
     bus2 = Bus("Bus 2")
     VoltageSource("Source", bus=bus1, voltage=20e3)
-    rp1 = RegulatorParameters("RP", un=20e3, sn=100e3, z2=0.1, ym=0.1j)
-    rp2 = RegulatorParameters("RP", un=20e3, sn=160e3, z2=0.01, ym=0.01j)
+    rp1 = RegulatorParameters("RP", un=20e3, sn=100e3, z2=0.1, config="wye")
+    rp2 = RegulatorParameters("RP", un=20e3, sn=160e3, z2=0.01, config="wye")
     reg1 = VoltageRegulator("Reg 1", bus1=bus1, bus2=bus2, parameters=rp1)
     reg2 = VoltageRegulator("Reg 2", bus1=bus1, bus2=bus2, parameters=rp2)
     assert rp1._elements == {reg1}
@@ -1694,10 +1695,10 @@ def test_duplicate_regulator_parameters_id():
     bus1 = Bus("Bus 1")
     bus2 = Bus("Bus 2")
     VoltageSource("Source", bus=bus1, voltage=20e3)
-    rp1 = RegulatorParameters("RP", un=20e3, sn=100e3, z2=0.1, ym=0.1j)
+    rp1 = RegulatorParameters("RP", un=20e3, sn=100e3, z2=0.1, config="wye")
     reg1 = VoltageRegulator("Reg 1", bus1=bus1, bus2=bus2, parameters=rp1)
     en = ElectricalNetwork.from_element(bus1)
-    rp2 = RegulatorParameters("RP", un=20e3, sn=160e3, z2=0.01, ym=0.01j)
+    rp2 = RegulatorParameters("RP", un=20e3, sn=160e3, z2=0.01, config="wye")
     with pytest.raises(RoseauLoadFlowException) as e:
         VoltageRegulator("Reg 2", bus1=bus1, bus2=bus2, parameters=rp2)
     assert e.value.code == RoseauLoadFlowExceptionCode.BAD_PARAMETERS_ID
@@ -1708,13 +1709,13 @@ def test_duplicate_regulator_parameters_id():
     bus1 = Bus("Bus 1")
     bus2 = Bus("Bus 2")
     VoltageSource("Source", bus=bus1, voltage=20e3)
-    rp1 = RegulatorParameters("RP", un=20e3, sn=100e3, z2=0.1, ym=0.1j)
+    rp1 = RegulatorParameters("RP", un=20e3, sn=100e3, z2=0.1, config="wye")
     reg1 = VoltageRegulator("Reg 1", bus1=bus1, bus2=bus2, parameters=rp1)
     reg2 = VoltageRegulator("Reg 2", bus1=bus1, bus2=bus2, parameters=rp1)
     assert rp1._elements == {reg1, reg2}
     en = ElectricalNetwork.from_element(bus1)
     assert en._parameters["regulator"] == {rp1.id: rp1}
-    rp2 = RegulatorParameters("RP", un=20e3, sn=160e3, z2=0.01, ym=0.01j)
+    rp2 = RegulatorParameters("RP", un=20e3, sn=160e3, z2=0.01, config="wye")
     with pytest.raises(RoseauLoadFlowException) as e:
         reg2.parameters = rp2
     assert e.value.code == RoseauLoadFlowExceptionCode.BAD_PARAMETERS_ID
@@ -1726,12 +1727,12 @@ def test_duplicate_regulator_parameters_id():
     bus1 = Bus("Bus 1")
     bus2 = Bus("Bus 2")
     VoltageSource("Source", bus=bus1, voltage=20e3)
-    rp1 = RegulatorParameters("RP", un=20e3, sn=100e3, z2=0.1, ym=0.1j)
+    rp1 = RegulatorParameters("RP", un=20e3, sn=100e3, z2=0.1, config="wye")
     reg1 = VoltageRegulator("Reg 1", bus1=bus1, bus2=bus2, parameters=rp1)
     assert rp1._elements == {reg1}
     en = ElectricalNetwork.from_element(bus1)
     assert en._parameters["regulator"] == {rp1.id: rp1}
-    rp2 = RegulatorParameters("RP", un=20e3, sn=160e3, z2=0.01, ym=0.01j)
+    rp2 = RegulatorParameters("RP", un=20e3, sn=160e3, z2=0.01, config="wye")
     reg1.parameters = rp2
     assert rp1._elements == set()
     assert rp2._elements == {reg1}
@@ -1758,8 +1759,42 @@ def test_propagate_voltages_voltage_regulators():
     bus1 = Bus(id="Bus1")
     bus2 = Bus(id="Bus2")
     VoltageSource(id="Source", bus=bus1, voltage=20e3)
-    rp = RegulatorParameters(id="RP", un=20e3, sn=160e3, z2=0.01, ym=0.01j)
+    rp = RegulatorParameters(id="RP", un=20e3, sn=160e3, z2=0.01, config="wye")
     VoltageRegulator(id="Reg", bus1=bus1, bus2=bus2, parameters=rp, u_ref=1.05)
     ElectricalNetwork.from_element(bus1)
     npt.assert_allclose(bus1.initial_voltage.m, 20e3)
     npt.assert_allclose(bus2.initial_voltage.m, 21e3)  # <- regulation voltage
+
+
+def test_bfs_limitations():
+    bus1 = Bus(id="Bus1")
+    bus2 = Bus(id="Bus2")
+    bus3 = Bus(id="Bus3")
+    VoltageSource(id="Src", bus=bus1, voltage=400)
+    lp = LineParameters(id="LP", z_line=0.1 + 0.1j)
+    Line(id="Line1", bus1=bus1, bus2=bus2, parameters=lp, length=1.0)
+    Line(id="Line2", bus1=bus2, bus2=bus3, parameters=lp, length=1.0)
+    en = ElectricalNetwork.from_element(bus1)
+    with contextlib.suppress(TypeError):  # cython solve_load_flow method has been patched
+        en.solve_load_flow(solver="backward_forward")  # Ok, no loop and a single source
+
+    # Add second source
+    src2 = VoltageSource(id="Src2", bus=bus3, voltage=401)
+    with pytest.raises(RoseauLoadFlowException) as e:
+        en.solve_load_flow(solver="backward_forward")
+    assert e.value.code == RoseauLoadFlowExceptionCode.NO_BACKWARD_FORWARD
+    assert e.value.msg == (
+        "The backward-forward solver supports only one voltage source, but the network contains 2. "
+        "Use a Newton solver instead."
+    )
+    src2.disconnect()
+
+    with contextlib.suppress(TypeError):  # cython solve_load_flow method has been patched
+        en.solve_load_flow(solver="backward_forward")  # Ok, no loop and a single source
+
+    # Add loop
+    Line(id="Line3", bus1=bus1, bus2=bus3, parameters=lp, length=1.0)
+    with pytest.raises(RoseauLoadFlowException) as e:
+        en.solve_load_flow(solver="backward_forward")
+    assert e.value.code == RoseauLoadFlowExceptionCode.NO_BACKWARD_FORWARD
+    assert e.value.msg == "The backward-forward solver does not support loops, but the network contains one."

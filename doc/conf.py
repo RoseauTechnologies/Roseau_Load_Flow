@@ -27,8 +27,8 @@ copyright = "2018, Roseau Technologies SAS"
 # author = "Benoît Vinot"
 
 # The full version, including alpha/beta/rc tags
-version = "0.16"
-release = "0.16.0"
+version = "0.17"
+release = "0.17.0"
 
 # -- General configuration ---------------------------------------------------
 

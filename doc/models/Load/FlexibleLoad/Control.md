@@ -46,6 +46,7 @@ The $P(U)$ control accepts two approximation parameters: `alpha` and `epsilon`.
 
 - `alpha` is used to compute soft clipping functions. The higher `alpha` is, the better the
   approximations are.
+
 - `epsilon` is used to approximate a smooth inverse function:
 
   ```{math}

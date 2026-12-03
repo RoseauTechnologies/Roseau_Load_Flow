@@ -82,14 +82,13 @@ def access_elements_results[**P, R](  # noqa: C901
                         continue  # No ampacities
                     if ("shunt" in result_name or "ground" in result_name) and not element.with_shunt:
                         continue  # No results if no shunt
-                elif element_type == "load":
-                    if result_name.startswith("res_flexible") and not element.is_flexible:
-                        continue
+                elif element_type == "load" and result_name.startswith("res_flexible") and not element.is_flexible:
+                    continue
 
                 yield invoke_result_access(element, result_name, func, *args, **kwargs)
 
             # Other results for sides of the element
-            if element_type in ("line", "switch", "transformer"):
+            if element_type in ("line", "switch", "transformer", "regulator"):
                 for result_name in get_result_names(type(element.side1)):
                     if "shunt" in result_name and not element.with_shunt:
                         continue

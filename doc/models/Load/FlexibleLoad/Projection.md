@@ -33,6 +33,7 @@ The projection accepts two approximation parameters: `alpha` and `epsilon`.
 
 - `alpha` is used to compute soft sign function and soft projection function. The higher `alpha` is,
   the better the approximations are.
+
 - `epsilon` is used to approximate a smooth square root function:
 
   ```{math}
