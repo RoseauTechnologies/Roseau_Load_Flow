@@ -59,7 +59,9 @@ def elm_term_to_buses(elm_term: pd.DataFrame, buses: dict[str, Bus], use_name_as
 #
 # RLF -> DGS
 #
-def buses_to_elm_term(buses: Iterable[Bus], fid_counter: Iterator[str], fold_id: str) -> DGSData:
+def buses_to_elm_term(
+    buses: Iterable[Bus], fid_counter: Iterator[str], fold_id: str, neutral_buses: set[Id]
+) -> DGSData:
     attributes: list[str] = [
         "FID",  # Unique identifier for DGS file
         "OP",  # Operation (C=create, U=update, D=delete, M=merge, I=ignore)
@@ -96,7 +98,7 @@ def buses_to_elm_term(buses: Iterable[Bus], fid_counter: Iterator[str], fold_id:
                 fold_id,  # fold_id
                 None,  # typ_id
                 0,  # iUsage
-                0,  # phtech
+                1 if bus.id in neutral_buses else 0,  # phtech: ABC-N or ABC
                 uknom,  # uknom
                 vmax,  # vmax
                 vmin,  # vmin

@@ -58,7 +58,7 @@ def add_sta_cubic_value(
         cterm,  # cterm
         obj_bus,  # obj_bus
         None,  # obj_id
-        len(phases),  # nphase
+        len(phases.removesuffix("N")),  # nphase excludes the neutral
         phases,  # cPhInfo
         it2p[0],  # it2p1
         it2p[1],  # it2p2
