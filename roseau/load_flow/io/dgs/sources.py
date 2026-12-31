@@ -1,33 +1,22 @@
+import cmath
 import logging
-
-import numpy as np
-import pandas as pd
+import math
 
 from roseau.load_flow.constants import SQRT3
+from roseau.load_flow.io.dgs.utils import DGSTable
 from roseau.load_flow.models import Bus, Ground, GroundConnection, VoltageSource
 from roseau.load_flow.typing import Id
 
 logger = logging.getLogger(__name__)
 
 
-def _get_int(df: pd.DataFrame, idx: Id, column: str) -> int | None:
-    """Get an integer value of a dataframe row, or None if the column or the value is missing."""
-    if column not in df.columns:
-        return None
-    value = df.at[idx, column]
-    if value is None or (isinstance(value, float) and np.isnan(value)):
-        return None
-    return int(value)
-
-
 #
 # DGS -> RLF
 #
 def elm_xnet_to_sources(
-    elm_xnet: pd.DataFrame,
+    elm_xnet: DGSTable,
     sources: dict[Id, VoltageSource],
-    buses: dict[str, Bus],
-    sta_cubic: pd.DataFrame,
+    cubicle_buses: dict[str, Bus],
     ground: Ground,
     ground_connections: dict[Id, GroundConnection],
 ) -> set[Id]:
@@ -45,16 +34,13 @@ def elm_xnet_to_sources(
 
     Args:
         elm_xnet:
-            The "ElmXnet" dataframe containing the external network data.
+            The "ElmXnet" table containing the external network data.
 
         sources:
             The dictionary to store the sources into.
 
-        buses:
-            The dictionary of the all buses indexed by their FID.
-
-        sta_cubic:
-            The "StaCubic" dataframe of cubicles indexed by their FID.
+        cubicle_buses:
+            The dictionary of the buses indexed by the FID of their cubicles.
 
         ground:
             The ground of the network.
@@ -67,14 +53,16 @@ def elm_xnet_to_sources(
         buses must not be preferred as potential references.
     """
     separate_star_points: set[Id] = set()
-    for source_id in elm_xnet.index:
-        bus = buses[sta_cubic.at[elm_xnet.at[source_id, "bus1"], "cterm"]]
-        tap = elm_xnet.at[source_id, "usetp"]  # tap voltage (p.u.)
-        un = bus.nominal_voltage
+    for row in elm_xnet.values():
+        source_id = row.id
+        bus = cubicle_buses[row["bus1"]]
+        tap = row["usetp"]  # tap voltage (p.u.)
+        un = bus._nominal_voltage
         assert un is not None, f"Bus {bus.id} of the source {source_id!r} has no nominal voltage"
-        voltage = un.m / SQRT3 * tap  # phase-to-neutral voltage (V)
-        earthed = _get_int(elm_xnet, source_id, "cgnd") != 1
-        star_point_connected = _get_int(elm_xnet, source_id, "iintgnd") != 0
+        phi = math.radians(row.get("phiini", 0.0))  # angle (deg)
+        voltage = cmath.rect(un / SQRT3 * tap, phi)  # phase-to-neutral voltage (V)
+        earthed = row.get("cgnd") != 1
+        star_point_connected = row.get("iintgnd") != 0
 
         # TODO remove hard coded phases (requires adapting voltages for delta sources)
         if "n" in bus.phases and not star_point_connected:

@@ -1,9 +1,7 @@
 import logging
 
-import pandas as pd
-import shapely
-
 from roseau.load_flow.exceptions import RoseauLoadFlowException, RoseauLoadFlowExceptionCode
+from roseau.load_flow.io.dgs.utils import DGSTable, gps_coords_to_point
 from roseau.load_flow.models import Bus, Switch
 from roseau.load_flow.typing import Id
 
@@ -13,40 +11,33 @@ logger = logging.getLogger(__name__)
 #
 # DGS -> RLF
 #
-def elm_coup_to_switches(
-    elm_coup: pd.DataFrame, switches: dict[Id, Switch], buses: dict[str, Bus], sta_cubic: pd.DataFrame
-) -> None:
+def elm_coup_to_switches(elm_coup: DGSTable, switches: dict[Id, Switch], cubicle_buses: dict[str, Bus]) -> None:
     """Generate the switches of the network.
 
     Args:
         elm_coup:
-            The "ElmCoup" dataframe containing the switch data.
+            The "ElmCoup" table containing the switch data.
 
         switches:
             The dictionary to store the switches into.
 
-        buses:
-            The dictionary of the all buses indexed by their FID.
-
-        sta_cubic:
-            The "StaCubic" dataframe of cubicles indexed by their FID.
+        cubicle_buses:
+            The dictionary of the buses indexed by the FID of their cubicles.
     """
-    has_geometry = "GPSlon" in elm_coup.columns and "GPSlat" in elm_coup.columns
-    for switch_id in elm_coup.index:
+    for row in elm_coup.values():
+        switch_id = row.id
         # TODO: use the detailed phase information instead of n
-        nphase = elm_coup.at[switch_id, "nphase"]
-        nneutral = elm_coup.at[switch_id, "nneutral"]
+        nphase = row["nphase"]
+        nneutral = row["nneutral"]
         if nphase != 3:
             msg = f"nphase={nphase!s} for switch {switch_id!r} is not supported. Only 3-phase switches are currently supported."
             logger.error(msg)
             raise RoseauLoadFlowException(msg=msg, code=RoseauLoadFlowExceptionCode.DGS_BAD_PHASE_NUMBER)
         phases = "abcn" if nneutral else "abc"
-        bus1 = buses[sta_cubic.at[elm_coup.at[switch_id, "bus1"], "cterm"]]
-        bus2 = buses[sta_cubic.at[elm_coup.at[switch_id, "bus2"], "cterm"]]
-        geometry = (
-            shapely.Point(elm_coup.at[switch_id, "GPSlon"], elm_coup.at[switch_id, "GPSlat"]) if has_geometry else None
-        )
-        closed = bool(elm_coup.at[switch_id, "on_off"])
+        bus1 = cubicle_buses[row["bus1"]]
+        bus2 = cubicle_buses[row["bus2"]]
+        geometry = gps_coords_to_point(row)
+        closed = bool(row["on_off"])
         switches[switch_id] = Switch(
             id=switch_id, phases=phases, bus1=bus1, bus2=bus2, closed=closed, geometry=geometry
         )

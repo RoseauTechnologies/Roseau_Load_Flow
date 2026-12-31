@@ -19,6 +19,23 @@ og:description: See what's new in the latest release of Roseau Load Flow !
 
 # Changelog
 
+## Unreleased
+
+- {gh-pr}`533` Improve the import of PowerFactory DGS files:
+  - The import is several times faster, as the data is no longer converted to pandas dataframes.
+  - The tap of the transformers now takes into account the side (`tap_side`) and the neutral
+    position (`nntap0`) of the tap changer. Transformers with a tap changer on the HV side or with a
+    non-zero neutral position previously had a wrong tap, hence wrong voltages.
+  - The reactive power of loads defined by their apparent and active powers is no longer lost when
+    the active power is zero. For general loads (`ElmLod`), it now takes the sign of the active
+    power, as for the other loads.
+  - The maximum loading of the lines (`maxload`) and the voltage limits of the buses (`vmin` and
+    `vmax`) are no longer ignored.
+  - The voltage angle of the external grids (`phiini`) and the manufacturer (`manuf`) of the
+    transformer types are no longer ignored.
+  - Importing the same file several times now always earths the same buses.
+  - A missing required table or attribute now raises an error that names it.
+
 ## Version 0.17.0
 
 ```{important}

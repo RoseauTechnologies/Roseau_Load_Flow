@@ -1,8 +1,6 @@
 import logging
 from collections.abc import Iterable, Iterator
 
-import pandas as pd
-
 from roseau.load_flow.exceptions import RoseauLoadFlowException, RoseauLoadFlowExceptionCode
 from roseau.load_flow.io.dgs.constants import (
     GEN_STAT_PHASES,
@@ -14,7 +12,7 @@ from roseau.load_flow.io.dgs.constants import (
     PwFLoadType,
 )
 from roseau.load_flow.io.dgs.loads import LOAD_POWER_FUNCTIONS
-from roseau.load_flow.io.dgs.utils import DGSData, clean_id
+from roseau.load_flow.io.dgs.utils import DGSData, DGSTable
 from roseau.load_flow.typing import Id
 from roseau.load_flow.utils import warn_external
 from roseau.load_flow_single.io.dgs.pwf import STA_CUBIC_FID_INDEX, STA_CUBIC_OBJ_ID_INDEX
@@ -27,10 +25,9 @@ logger = logging.getLogger(__name__)
 # DGS -> RLF
 #
 def elm_lod_all_to_loads(
-    elm_lod: pd.DataFrame,
+    elm_lod: DGSTable,
     loads: dict[Id, Load],
-    buses: dict[str, Bus],
-    sta_cubic: pd.DataFrame,
+    cubicle_buses: dict[str, Bus],
     factor: float,
     load_type: PwFLoadType,
 ) -> None:
@@ -38,16 +35,13 @@ def elm_lod_all_to_loads(
 
     Args:
         elm_lod:
-            The dataframe containing the load data.
+            The table containing the load data.
 
         loads:
             The dictionary to store the loads into.
 
-        buses:
-            The dictionary of the all buses indexed by their FID.
-
-        sta_cubic:
-            The "StaCubic" dataframe of cubicles indexed by their FID.
+        cubicle_buses:
+            The dictionary of the buses indexed by the FID of their cubicles.
 
         factor:
             The factor to multiply the load power (ex: 1e3 for kVA -> VA)
@@ -57,14 +51,11 @@ def elm_lod_all_to_loads(
             "PV" (ElmPVSys), "GenStat" (ElmGenStat).
     """
     i_sym_field = LOAD_I_SYM_FIELD_NAMES[load_type]
-    has_i_sym = i_sym_field is not None and i_sym_field in elm_lod.columns
-    for idx in elm_lod.index:
-        load_id = clean_id(idx)
-        sta_cubic_id = elm_lod.at[idx, "bus1"]  # id of the cubicle connecting the load and its bus
-        bus_id = sta_cubic.at[sta_cubic_id, "cterm"]  # id of the bus to which the load is connected
-        bus = buses[bus_id]
-        phtech = elm_lod.at[idx, "phtech"]  # could be str (MV/General), int (LV), or None (missing)
-        i_sym = elm_lod.at[idx, i_sym_field] if has_i_sym else None  # 0: Balanced, 1: Unbalanced
+    for row in elm_lod.values():
+        load_id = row.id
+        bus = cubicle_buses[row["bus1"]]
+        phtech = row["phtech"]  # could be str (MV/General), int (LV), or None (missing)
+        i_sym = row.get(i_sym_field) if i_sym_field is not None else None  # 0: Balanced, 1: Unbalanced
         if i_sym == 1:
             msg = (
                 f"Unbalanced loads are not supported, {load_type} load {load_id!r} is unbalanced. "
@@ -96,7 +87,7 @@ def elm_lod_all_to_loads(
 
         compute_power = LOAD_POWER_FUNCTIONS[load_type]
         # We only want the balanced power
-        s = compute_power(elm_lod, load_id, suffix="") * factor
+        s = compute_power(row, suffix="") * factor
 
         loads[load_id] = PowerLoad(id=load_id, bus=bus, power=s)
 

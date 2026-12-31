@@ -1,12 +1,11 @@
 import logging
 from typing import TYPE_CHECKING, Final
 
-import numpy as np
-import pandas as pd
 import shapely
 
+from roseau.load_flow.constants import SQRT3
 from roseau.load_flow.exceptions import RoseauLoadFlowException, RoseauLoadFlowExceptionCode
-from roseau.load_flow.io.dgs.utils import parse_extra_rlf_data
+from roseau.load_flow.io.dgs.utils import DGSRow, DGSTable, parse_extra_rlf_data
 from roseau.load_flow.models import Bus, Ground, GroundConnection, RegulatorParameters, VoltageRegulator
 from roseau.load_flow.models.regulator_parameters import PowerFactoryRegulatorConfiguration, PowerFactoryRegulatorType
 from roseau.load_flow.typing import Id
@@ -28,20 +27,11 @@ REGULATOR_TYPES: Final[dict[int, PowerFactoryRegulatorType]] = {0: "Type A", 1: 
 """The types of the PowerFactory step-voltage regulators (``TypVoltreg.type``)."""
 
 
-def _get(df: pd.DataFrame, idx: str, column: str) -> object | None:
-    """Get the value of a column of a dataframe row, or None if the column or value is missing."""
-    if column not in df.columns:
-        return None
-    value = df.at[idx, column]
-    if value is None or (isinstance(value, float) and np.isnan(value)):
-        return None
-    return value
-
-
-def _check_closed_delta_connection(typ_voltreg: pd.DataFrame, fid: str, type_id: Id) -> None:
+def _check_closed_delta_connection(row: DGSRow) -> None:
     """Check the connection of a closed-delta regulator type (``cldeltacn``): only the lagging one
     (0) is modelled, a leading one (1) is read as a lagging one with a warning."""
-    code = int(_get(typ_voltreg, fid, "cldeltacn") or 0)  # type: ignore[arg-type]
+    type_id = row.id
+    code = row.get("cldeltacn", 0)
     if code == 0:
         return
     if code == 1:
@@ -62,12 +52,11 @@ def _check_closed_delta_connection(typ_voltreg: pd.DataFrame, fid: str, type_id:
 # DGS -> RLF
 #
 def typ_voltreg_to_rp(
-    typ_voltreg: pd.DataFrame,
+    typ_voltreg: DGSTable,
     regulator_params: dict[str, RegulatorParameters],
-    use_name_as_id: bool,
     multi_phase: bool = True,
 ) -> None:
-    """Generate the regulator parameters from the "TypVoltreg" dataframe.
+    """Generate the regulator parameters from the "TypVoltreg" table.
 
     PowerFactory's step-voltage regulator type is read with
     :meth:`RegulatorParameters.from_power_factory`. The tap smoothing ``alpha`` has no PowerFactory
@@ -76,24 +65,21 @@ def typ_voltreg_to_rp(
 
     Args:
         typ_voltreg:
-            The "TypVoltreg" dataframe containing the regulator types data.
+            The "TypVoltreg" table containing the regulator types data.
 
         regulator_params:
             The dictionary to store the parameters into indexed by the type's FID.
-
-        use_name_as_id:
-            Whether to use the type's ``loc_name`` as its ID or the FID.
 
         multi_phase:
             Whether the parameters are read for a multi-phase network or for its single-line
             equivalent.
     """
     supported = (1, 2, 3)
-    for fid in typ_voltreg.index:
-        type_id = typ_voltreg.at[fid, "loc_name"] if use_name_as_id else fid
+    for fid, row in typ_voltreg.items():
+        type_id = row.id
 
         # Configuration (1: "Star, 3-phase" by default)
-        config = int(_get(typ_voltreg, fid, "config") or 1)  # type: ignore[arg-type]
+        config = row.get("config", 1)
         configuration = REGULATOR_CONFIGURATIONS.get(config)
         if configuration is None or config not in supported:
             msg = (
@@ -103,7 +89,7 @@ def typ_voltreg_to_rp(
             logger.error(msg)
             raise RoseauLoadFlowException(msg=msg, code=RoseauLoadFlowExceptionCode.DGS_NOT_SUPPORTED)
         if configuration == "Closed delta, 3 x 1-phase":
-            _check_closed_delta_connection(typ_voltreg, fid, type_id)
+            _check_closed_delta_connection(row)
         if multi_phase and configuration == "Star, 3-phase":
             warn_external(
                 f"The step-voltage regulator type {type_id!r} is a 'Star, 3-phase' one, whose single "
@@ -111,7 +97,7 @@ def typ_voltreg_to_rp(
             )
 
         # Type A or B
-        kind_code = int(_get(typ_voltreg, fid, "type") or 0)  # type: ignore[arg-type]
+        kind_code = row.get("type", 0)
         kind = REGULATOR_TYPES.get(kind_code)
         if kind is None:
             warn_external(
@@ -119,60 +105,59 @@ def typ_voltreg_to_rp(
                 f"as a Type A regulator."
             )
             kind = "Type A"
-        if _get(typ_voltreg, fid, "itapzdep"):
+        if row.get("itapzdep"):
             warn_external(
                 f"The step-voltage regulator type {type_id!r} has a tap-dependent impedance, which "
                 f"is not supported: its impedance at the neutral tap is used."
             )
 
         # Rated voltage (kV) and current (A). `In` first: PowerFactory's exports round the derived `Sb`
-        un = float(typ_voltreg.at[fid, "Un"])
-        sb_factor = np.sqrt(3) if configuration == "Star, 3-phase" else 1.0
-        if (in_ := _get(typ_voltreg, fid, "In")) is not None:
-            in_ = float(in_)  # type: ignore[arg-type]
-        elif (sb := _get(typ_voltreg, fid, "Sb")) is not None:
-            in_ = float(sb) / (sb_factor * un)  # type: ignore[arg-type]  # kVA / kV = A
-        else:
-            msg = f"The step-voltage regulator type {type_id!r} has neither 'In' nor 'Sb'."
-            logger.error(msg)
-            raise RoseauLoadFlowException(msg=msg, code=RoseauLoadFlowExceptionCode.DGS_MISSING_REQUIRED_DATA)
+        un = row["Un"]
+        sb_factor = SQRT3 if configuration == "Star, 3-phase" else 1.0
+        in_ = row.get("In")
+        if in_ is None:
+            sb = row.get("Sb")
+            if sb is None:
+                msg = f"The step-voltage regulator type {type_id!r} has neither 'In' nor 'Sb'."
+                logger.error(msg)
+                raise RoseauLoadFlowException(msg=msg, code=RoseauLoadFlowExceptionCode.DGS_MISSING_REQUIRED_DATA)
+            in_ = sb / (sb_factor * un)  # kVA / kV = A
 
         # Regulation range (%)
-        pc_reg = _get(typ_voltreg, fid, "pcReg")
+        pc_reg = row.get("pcReg")
         if pc_reg is None:
-            dutap, ntapmax = _get(typ_voltreg, fid, "dutap"), _get(typ_voltreg, fid, "ntapmax")
+            dutap, ntapmax = row.get("dutap"), row.get("ntapmax")
             if dutap is None or ntapmax is None:
                 msg = f"The step-voltage regulator type {type_id!r} has neither 'pcReg' nor 'dutap' and 'ntapmax'."
                 logger.error(msg)
                 raise RoseauLoadFlowException(msg=msg, code=RoseauLoadFlowExceptionCode.DGS_MISSING_REQUIRED_DATA)
-            pc_reg = float(dutap) * float(ntapmax)  # type: ignore[arg-type]
+            pc_reg = dutap * ntapmax
 
         # Series impedance. `uk`/`pcu` first: PowerFactory's exports round the derived `r1pu`/`x1pu`
-        uk, pcu = _get(typ_voltreg, fid, "uk"), _get(typ_voltreg, fid, "pcu")
+        uk, pcu = row.get("uk"), row.get("pcu")
         if uk is None or pcu is None:
-            r1pu, x1pu = _get(typ_voltreg, fid, "r1pu"), _get(typ_voltreg, fid, "x1pu")
+            r1pu, x1pu = row.get("r1pu"), row.get("x1pu")
             if r1pu is None or x1pu is None:
                 msg = f"The step-voltage regulator type {type_id!r} has neither 'uk' and 'pcu' nor 'r1pu' and 'x1pu'."
                 logger.error(msg)
                 raise RoseauLoadFlowException(msg=msg, code=RoseauLoadFlowExceptionCode.DGS_MISSING_REQUIRED_DATA)
             sb = sb_factor * un * 1e3 * in_  # VA
-            uk = abs(complex(float(r1pu), float(x1pu))) * 100.0  # type: ignore[arg-type]
-            pcu = float(r1pu) * sb  # type: ignore[arg-type]
+            uk = abs(complex(r1pu, x1pu)) * 100.0
+            pcu = r1pu * sb
 
         rp = RegulatorParameters.from_power_factory(
             type_id,
             un=un,
             in_=in_,
-            pc_reg=float(pc_reg),  # type: ignore[arg-type]
-            uk=float(uk),  # type: ignore[arg-type]
-            pcu=float(pcu),  # type: ignore[arg-type]
+            pc_reg=pc_reg,
+            uk=uk,
+            pcu=pcu,
             kind=kind,
             config=configuration,
         )
 
         # Extra data of roseau-load-flow (alpha)
-        desc = _get(typ_voltreg, fid, "desc:0")
-        extra = parse_extra_rlf_data(desc) if isinstance(desc, str) else {}
+        extra = parse_extra_rlf_data(row.get("desc:0"))
         if "alpha" in extra:
             rp = RegulatorParameters(
                 type_id,
@@ -181,12 +166,12 @@ def typ_voltreg_to_rp(
                 z2=rp._z2,
                 config=rp._config,
                 u_range=rp._u_range,
-                alpha=float(extra["alpha"]),
+                alpha=extra["alpha"],
             )
         regulator_params[fid] = rp
 
 
-def check_elm_voltreg(elm_voltreg: pd.DataFrame, idx: Id) -> None:
+def check_elm_voltreg(row: DGSRow) -> None:
     """Check the control settings of a step-voltage regulator, warning about those that the
     continuous controller with independent units does not model.
 
@@ -194,29 +179,28 @@ def check_elm_voltreg(elm_voltreg: pd.DataFrame, idx: Id) -> None:
         RoseauLoadFlowException: If the automatic tap changing is off (a fixed-tap regulator is
         not modelled).
     """
-    if _get(elm_voltreg, idx, "ntrcn") == 0:
+    idx = row.id
+    if row.get("ntrcn") == 0:
         msg = f"The step-voltage regulator {idx!r} has no automatic tap changing, which is not supported."
         logger.error(msg)
         raise RoseauLoadFlowException(msg=msg, code=RoseauLoadFlowExceptionCode.DGS_NOT_SUPPORTED)
-    if _get(elm_voltreg, idx, "i_cont") == 0:
+    if row.get("i_cont") == 0:
         warn_external(f"The step-voltage regulator {idx!r} has a discrete tap changer, modelled as a continuous one.")
-    if _get(elm_voltreg, idx, "ildc"):
+    if row.get("ildc"):
         warn_external(
             f"The step-voltage regulator {idx!r} has a line drop compensation, which is not supported: it is ignored."
         )
-    if _get(elm_voltreg, idx, "iRevPQ"):
+    if row.get("iRevPQ"):
         warn_external(
             f"The step-voltage regulator {idx!r} has a reverse power operation mode, which is "
             f"not supported: it is ignored."
         )
 
 
-def regulator_geometry(
-    elm_voltreg: pd.DataFrame, idx: Id, bus1: "Bus | rlfs.Bus", bus2: "Bus | rlfs.Bus"
-) -> shapely.Point | None:
+def regulator_geometry(row: DGSRow, bus1: "Bus | rlfs.Bus", bus2: "Bus | rlfs.Bus") -> shapely.Point | None:
     """The geometry of a step-voltage regulator: its GPS coordinates if any, else the middle of its
     buses (as for the transformers)."""
-    lon, lat = _get(elm_voltreg, idx, "GPSlon"), _get(elm_voltreg, idx, "GPSlat")
+    lon, lat = row.get("GPSlon"), row.get("GPSlat")
     if lon is not None and lat is not None and (lon, lat) != (0, 0):
         return shapely.Point(lon, lat)
     elif bus1.geometry is not None and bus2.geometry is not None:
@@ -226,10 +210,9 @@ def regulator_geometry(
 
 
 def elm_voltreg_to_regulators(
-    elm_voltreg: pd.DataFrame,
+    elm_voltreg: DGSTable,
     regulators: dict[Id, VoltageRegulator],
-    buses: dict[str, Bus],
-    sta_cubic: pd.DataFrame,
+    cubicle_buses: dict[str, Bus],
     regulator_params: dict[str, RegulatorParameters],
 ) -> list[VoltageRegulator]:
     """Generate the voltage regulators of the network.
@@ -242,16 +225,13 @@ def elm_voltreg_to_regulators(
 
     Args:
         elm_voltreg:
-            The "ElmVoltreg" dataframe containing the step-voltage regulators data.
+            The "ElmVoltreg" table containing the step-voltage regulators data.
 
         regulators:
             The dictionary to store the regulators into.
 
-        buses:
-            The dictionary of the all buses indexed by their FID.
-
-        sta_cubic:
-            The "StaCubic" dataframe of cubicles indexed by their FID.
+        cubicle_buses:
+            The dictionary of the buses indexed by the FID of their cubicles.
 
         regulator_params:
             The dictionary of all regulator parameters indexed by their FID.
@@ -261,22 +241,23 @@ def elm_voltreg_to_regulators(
         source-side neutral must be connected to the ground.
     """
     earthed_star_points: list[VoltageRegulator] = []
-    for idx in elm_voltreg.index:
-        check_elm_voltreg(elm_voltreg, idx)
-        if _get(elm_voltreg, idx, "igang"):
+    for row in elm_voltreg.values():
+        idx = row.id
+        check_elm_voltreg(row)
+        if row.get("igang"):
             warn_external(
                 f"The step-voltage regulator {idx!r} has ganged taps, which are not supported: its "
                 f"units are controlled independently."
             )
 
-        type_id = elm_voltreg.at[idx, "typ_id"]  # FID of the regulator type
+        type_id = row["typ_id"]  # FID of the regulator type
         if type_id not in regulator_params:
             msg = f"The step-voltage regulator {idx!r} has an unknown type {type_id!r}."
             logger.error(msg)
             raise RoseauLoadFlowException(msg=msg, code=RoseauLoadFlowExceptionCode.DGS_BAD_TYPE_ID)
         parameters = regulator_params[type_id]
-        bus1 = buses[sta_cubic.at[elm_voltreg.at[idx, "buss"], "cterm"]]
-        bus2 = buses[sta_cubic.at[elm_voltreg.at[idx, "busl"], "cterm"]]
+        bus1 = cubicle_buses[row["buss"]]
+        bus2 = cubicle_buses[row["busl"]]
         if parameters._config == "closed-delta":
             phases = "abc"
         else:
@@ -289,70 +270,56 @@ def elm_voltreg_to_regulators(
                 logger.error(msg)
                 raise RoseauLoadFlowException(msg=msg, code=RoseauLoadFlowExceptionCode.DGS_BAD_PHASE_TECHNOLOGY)
             phases = "abcn"
-        u_ref = _get(elm_voltreg, idx, "usetp")
-        maxload = _get(elm_voltreg, idx, "maxload")
-        geometry = regulator_geometry(elm_voltreg, idx, bus1=bus1, bus2=bus2)
+        u_ref = row.get("usetp")
+        geometry = regulator_geometry(row, bus1=bus1, bus2=bus2)
         regulator = VoltageRegulator(
             id=idx,
             bus1=bus1,
             bus2=bus2,
             parameters=parameters,
-            u_ref=1.0 if u_ref is None else float(u_ref),  # type: ignore[arg-type]
+            u_ref=1.0 if u_ref is None else u_ref,
             phases=phases,
-            max_loading=1.0 if maxload is None else float(maxload) / 100,  # type: ignore[arg-type]
+            max_loading=row.get("maxload", 100) / 100,
             geometry=geometry,
         )
         regulators[idx] = regulator
-        if parameters._config == "wye" and _get(elm_voltreg, idx, "cgnd") != 1:
+        if parameters._config == "wye" and row.get("cgnd") != 1:
             earthed_star_points.append(regulator)
     return earthed_star_points
 
 
 def voltreg_to_regulators(
-    typ_voltreg: pd.DataFrame | None,
-    elm_voltreg: pd.DataFrame | None,
+    typ_voltreg: DGSTable,
+    elm_voltreg: DGSTable,
     regulators: dict[Id, VoltageRegulator],
-    buses: dict[str, Bus],
-    sta_cubic: pd.DataFrame,
-    use_name_as_id: bool,
+    cubicle_buses: dict[str, Bus],
 ) -> list[VoltageRegulator]:
     """Generate the regulator parameters and the voltage regulators of the network.
 
     Args:
         typ_voltreg:
-            The "TypVoltreg" dataframe containing the regulator types data, if any.
+            The "TypVoltreg" table containing the regulator types data.
 
         elm_voltreg:
-            The "ElmVoltreg" dataframe containing the step-voltage regulators data, if any.
+            The "ElmVoltreg" table containing the step-voltage regulators data.
 
         regulators:
             The dictionary to store the regulators into.
 
-        buses:
-            The dictionary of the all buses indexed by their FID.
-
-        sta_cubic:
-            The "StaCubic" dataframe of cubicles indexed by their FID.
-
-        use_name_as_id:
-            Whether the dataframes are indexed by the ``loc_name`` of the elements or their FID.
+        cubicle_buses:
+            The dictionary of the buses indexed by the FID of their cubicles.
 
     Returns:
         The star regulators whose star point is earthed (see :func:`earth_star_points`).
     """
-    if elm_voltreg is None:
+    if not elm_voltreg:
         return []
     regulator_params: dict[str, RegulatorParameters] = {}  # key is the FID
-    if typ_voltreg is not None:
-        if use_name_as_id:
-            # Reindex the types by their FID, used by the regulators
-            typ_voltreg = typ_voltreg.reset_index(drop=False).set_index("FID")
-        typ_voltreg_to_rp(typ_voltreg=typ_voltreg, regulator_params=regulator_params, use_name_as_id=use_name_as_id)
+    typ_voltreg_to_rp(typ_voltreg=typ_voltreg, regulator_params=regulator_params)
     return elm_voltreg_to_regulators(
         elm_voltreg=elm_voltreg,
         regulators=regulators,
-        buses=buses,
-        sta_cubic=sta_cubic,
+        cubicle_buses=cubicle_buses,
         regulator_params=regulator_params,
     )
 

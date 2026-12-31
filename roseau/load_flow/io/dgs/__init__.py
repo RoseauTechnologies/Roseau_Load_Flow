@@ -6,6 +6,7 @@ Use the `ElectricalNetwork.from_dgs_file` method to read a network from a dgs fi
 
 import logging
 from collections.abc import Iterable, Mapping
+from functools import partial
 from itertools import chain, islice
 from typing import Any
 
@@ -18,7 +19,7 @@ from roseau.load_flow.io.dgs.regulators import earth_star_points, voltreg_to_reg
 from roseau.load_flow.io.dgs.sources import elm_xnet_to_sources
 from roseau.load_flow.io.dgs.switches import elm_coup_to_switches
 from roseau.load_flow.io.dgs.transformers import elm_tr2_to_transformers, typ_tr2_to_tp
-from roseau.load_flow.io.dgs.utils import dgs_dict_to_df, has_typ_lne, has_typ_tr2, parse_dgs_version, parse_elm_net
+from roseau.load_flow.io.dgs.utils import check_typ_lne, check_typ_tr2, parse_dgs_version, parse_elm_net, read_dgs_table
 from roseau.load_flow.models import (
     Bus,
     Element,
@@ -54,39 +55,28 @@ def network_from_dgs(data: Mapping[str, Any], /, use_name_as_id: bool = False) -
     Returns:
         The elements of the network.
     """
-    # Create dataframes from JSON file
+    # Create tables from JSON file
     parse_dgs_version(data)
 
-    index_col = "loc_name" if use_name_as_id else "FID"
-
-    # StaCubic is always indexed by its ID
-    sta_cubic = dgs_dict_to_df(data, "StaCubic", "FID")  # Cubicles
-    # Read the elements of the network, index by FID or loc_name
-    elm_term = dgs_dict_to_df(data, "ElmTerm", index_col)  # Terminals (buses)
-    typ_lne = dgs_dict_to_df(data, "TypLne", index_col) if "TypLne" in data else None  # Line types
-    typ_tr2 = dgs_dict_to_df(data, "TypTr2", index_col) if "TypTr2" in data else None  # Transformer types
-    elm_xnet = dgs_dict_to_df(data, "ElmXnet", index_col)  # External sources
-    elm_tr = dgs_dict_to_df(data, "ElmTr2", index_col) if "ElmTr2" in data else None  # Transformers
-    elm_coup = dgs_dict_to_df(data, "ElmCoup", index_col) if "ElmCoup" in data else None  # Switches
-    # Step-voltage regulator types and regulators
-    typ_voltreg = dgs_dict_to_df(data, "TypVoltreg", index_col) if "TypVoltreg" in data else None
-    elm_voltreg = dgs_dict_to_df(data, "ElmVoltreg", index_col) if "ElmVoltreg" in data else None
-    elm_lne = dgs_dict_to_df(data, "ElmLne", index_col) if "ElmLne" in data else None  # Lines
-    elm_lod_lv = dgs_dict_to_df(data, "ElmLodLV", index_col) if "ElmLodLV" in data else None  # LV loads
-    elm_lod_mv = dgs_dict_to_df(data, "ElmLodmv", index_col) if "ElmLodmv" in data else None  # MV loads
-    elm_lod = dgs_dict_to_df(data, "ElmLod", index_col) if "ElmLod" in data else None  # General loads
-    elm_gen_stat = dgs_dict_to_df(data, "ElmGenStat", index_col) if "ElmGenStat" in data else None  # Generators
-    elm_pv_sys = dgs_dict_to_df(data, "ElmPvsys", index_col) if "ElmPvsys" in data else None  # LV generators
+    # Every table is indexed by FID, the IDs of the rows are their FID or their loc_name
+    read_table = partial(read_dgs_table, data, use_name_as_id=use_name_as_id)
+    sta_cubic = read_dgs_table(data, "StaCubic", required=True)  # Cubicles, never identified by their names
+    typ_lne = read_table("TypLne")  # Line types
+    typ_tr2 = read_table("TypTr2")  # Transformer types
+    typ_voltreg = read_table("TypVoltreg")  # Step-voltage regulator types
+    elm_term = read_table("ElmTerm", required=True)  # Terminals (buses)
+    elm_xnet = read_table("ElmXnet", required=True)  # External sources
+    elm_tr = read_table("ElmTr2")  # Transformers
+    elm_voltreg = read_table("ElmVoltreg")  # Step-voltage regulators
+    elm_coup = read_table("ElmCoup")  # Switches
+    elm_lne = read_table("ElmLne")  # Lines
+    elm_lod_lv = read_table("ElmLodLV")  # LV loads
+    elm_lod_mv = read_table("ElmLodmv")  # MV loads
+    elm_lod = read_table("ElmLod")  # General loads
+    elm_gen_stat = read_table("ElmGenStat")  # Generators
+    elm_pv_sys = read_table("ElmPvsys")  # LV generators
     # Get the name and frequency of the network
     name, _frnom = parse_elm_net(data)
-
-    # Reindex buses and types by their FID because they are needed elsewhere
-    if use_name_as_id:
-        elm_term = elm_term.reset_index(drop=False).set_index("FID")
-        if typ_lne is not None:
-            typ_lne = typ_lne.reset_index(drop=False).set_index("FID")
-        if typ_tr2 is not None:
-            typ_tr2 = typ_tr2.reset_index(drop=False).set_index("FID")
 
     # ElectricalNetwork elements
     buses: dict[str, Bus] = {}  # key is the FID
@@ -105,76 +95,58 @@ def network_from_dgs(data: Mapping[str, Any], /, use_name_as_id: bool = False) -
     p_ref = PotentialRef(id="pref (ground)", element=ground)
 
     # Buses
-    elm_term_to_buses(elm_term=elm_term, buses=buses, use_name_as_id=use_name_as_id)
+    elm_term_to_buses(elm_term=elm_term, buses=buses)
+    # The elements reference their buses through cubicles
+    cubicle_buses = {fid: buses[row["cterm"]] for fid, row in sta_cubic.items() if row["cterm"] in buses}
 
     # Sources
     separate_star_points = elm_xnet_to_sources(
         elm_xnet=elm_xnet,
         sources=sources,
-        buses=buses,
-        sta_cubic=sta_cubic,
+        cubicle_buses=cubicle_buses,
         ground=ground,
         ground_connections=ground_connections,
     )
 
     # Loads
-    if elm_lod is not None:  # General loads
+    for table, factor, load_type in (
+        (elm_lod, 1e6, "General"),
+        (elm_lod_mv, 1e6, "MV"),
+        (elm_lod_lv, 1e3, "LV"),
+        (elm_pv_sys, 1e3, "PV"),
+        (elm_gen_stat, 1e6, "GenStat"),
+    ):
         elm_lod_all_to_loads(
-            elm_lod=elm_lod, loads=loads, buses=buses, sta_cubic=sta_cubic, factor=1e6, load_type="General"
-        )
-    if elm_lod_mv is not None:  # MV loads
-        elm_lod_all_to_loads(
-            elm_lod=elm_lod_mv, loads=loads, buses=buses, sta_cubic=sta_cubic, factor=1e6, load_type="MV"
-        )
-    if elm_lod_lv is not None:  # LV loads
-        elm_lod_all_to_loads(
-            elm_lod=elm_lod_lv, loads=loads, buses=buses, sta_cubic=sta_cubic, factor=1e3, load_type="LV"
-        )
-    if elm_pv_sys is not None:  # PV systems
-        elm_lod_all_to_loads(
-            elm_lod=elm_pv_sys, loads=loads, buses=buses, sta_cubic=sta_cubic, factor=1e3, load_type="PV"
-        )
-    if elm_gen_stat is not None:  # Static generators
-        elm_lod_all_to_loads(
-            elm_lod=elm_gen_stat, loads=loads, buses=buses, sta_cubic=sta_cubic, factor=1e6, load_type="GenStat"
+            elm_lod=table, loads=loads, cubicle_buses=cubicle_buses, factor=factor, load_type=load_type
         )
 
     # Lines
-    if elm_lne is not None:
+    if elm_lne:
+        check_typ_lne(typ_lne)
         line_params: dict[str, LineParameters] = {}  # key is the FID
-        if has_typ_lne(typ_lne):
-            typ_lne_to_lp(typ_lne=typ_lne, line_params=line_params, use_name_as_id=use_name_as_id)
+        typ_lne_to_lp(typ_lne=typ_lne, line_params=line_params)
         elm_lne_to_lines(
-            elm_lne=elm_lne, lines=lines, buses=buses, sta_cubic=sta_cubic, line_params=line_params, ground=ground
+            elm_lne=elm_lne, lines=lines, cubicle_buses=cubicle_buses, line_params=line_params, ground=ground
         )
 
     # Transformers
-    if elm_tr is not None:
+    if elm_tr:
+        check_typ_tr2(typ_tr2)
         tr_params: dict[str, TransformerParameters] = {}  # key is the FID
-        tr_taps: dict[str, float] = {}  # key is the type's FID
-        if has_typ_tr2(typ_tr2):
-            typ_tr2_to_tp(typ_tr=typ_tr2, tr_params=tr_params, tr_taps=tr_taps, use_name_as_id=use_name_as_id)
+        typ_tr2_to_tp(typ_tr=typ_tr2, tr_params=tr_params, tp_class=TransformerParameters)
         elm_tr2_to_transformers(
-            elm_tr=elm_tr,
-            transformers=transformers,
-            buses=buses,
-            sta_cubic=sta_cubic,
-            tr_taps=tr_taps,
-            tr_params=tr_params,
+            elm_tr=elm_tr, transformers=transformers, cubicle_buses=cubicle_buses, typ_tr=typ_tr2, tr_params=tr_params
         )
 
     # Switches
-    if elm_coup is not None:
-        elm_coup_to_switches(elm_coup=elm_coup, switches=switches, buses=buses, sta_cubic=sta_cubic)
+    elm_coup_to_switches(elm_coup=elm_coup, switches=switches, cubicle_buses=cubicle_buses)
 
     # Voltage regulators
     earthed_star_points = voltreg_to_regulators(
         typ_voltreg=typ_voltreg,
         elm_voltreg=elm_voltreg,
         regulators=regulators,
-        buses=buses,
-        sta_cubic=sta_cubic,
-        use_name_as_id=use_name_as_id,
+        cubicle_buses=cubicle_buses,
     )
 
     _add_potential_refs_and_ground_connections(
@@ -233,13 +205,13 @@ def _add_potential_refs_and_ground_connections(  # noqa: C901
         if isinstance(initial_element, Transformer):
             continue
         visited_elements.add(initial_element)
-        connected_component: set[Element] = set()
+        connected_component: dict[Element, None] = {}  # A set would make the choice of the bus random
         has_potential_ref = False
         transformer = None
         to_visit: list[Element] = [initial_element]
         while to_visit:
             element = to_visit.pop(-1)
-            connected_component.add(element)
+            connected_component[element] = None
             if isinstance(element, PotentialRef):
                 has_potential_ref = True
             for connected_element in element._connected_elements:

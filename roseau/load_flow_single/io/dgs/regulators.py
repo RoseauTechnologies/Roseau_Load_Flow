@@ -1,13 +1,17 @@
 import logging
 from collections.abc import Iterable, Iterator
 
-import pandas as pd
-
 import roseau.load_flow as rlf
 from roseau.load_flow.constants import SQRT3
 from roseau.load_flow.exceptions import RoseauLoadFlowException, RoseauLoadFlowExceptionCode
-from roseau.load_flow.io.dgs.regulators import _get, check_elm_voltreg, regulator_geometry, typ_voltreg_to_rp
-from roseau.load_flow.io.dgs.utils import DEFAULT_GPS_COORDS, DGSData, generate_extra_rlf_data, get_id_to_fid_map
+from roseau.load_flow.io.dgs.regulators import check_elm_voltreg, regulator_geometry, typ_voltreg_to_rp
+from roseau.load_flow.io.dgs.utils import (
+    DEFAULT_GPS_COORDS,
+    DGSData,
+    DGSTable,
+    generate_extra_rlf_data,
+    get_id_to_fid_map,
+)
 from roseau.load_flow.typing import Id
 from roseau.load_flow_single.io.dgs.pwf import STA_CUBIC_FID_INDEX, STA_CUBIC_OBJ_ID_INDEX
 from roseau.load_flow_single.models import Bus, RegulatorParameters, VoltageRegulator
@@ -19,12 +23,10 @@ logger = logging.getLogger(__name__)
 # DGS -> RLFS
 #
 def voltreg_to_regulators(
-    typ_voltreg: pd.DataFrame | None,
-    elm_voltreg: pd.DataFrame | None,
+    typ_voltreg: DGSTable,
+    elm_voltreg: DGSTable,
     regulators: dict[Id, VoltageRegulator],
-    buses: dict[str, Bus],
-    sta_cubic: pd.DataFrame,
-    use_name_as_id: bool,
+    cubicle_buses: dict[str, Bus],
 ) -> None:
     """Generate the regulator parameters and the voltage regulators of the network.
 
@@ -35,36 +37,21 @@ def voltreg_to_regulators(
 
     Args:
         typ_voltreg:
-            The "TypVoltreg" dataframe containing the regulator types data, if any.
+            The "TypVoltreg" table containing the regulator types data.
 
         elm_voltreg:
-            The "ElmVoltreg" dataframe containing the step-voltage regulators data, if any.
+            The "ElmVoltreg" table containing the step-voltage regulators data.
 
         regulators:
             The dictionary to store the regulators into.
 
-        buses:
-            The dictionary of the all buses indexed by their FID.
-
-        sta_cubic:
-            The "StaCubic" dataframe of cubicles indexed by their FID.
-
-        use_name_as_id:
-            Whether the dataframes are indexed by the ``loc_name`` of the elements or their FID.
+        cubicle_buses:
+            The dictionary of the buses indexed by the FID of their cubicles.
     """
-    if elm_voltreg is None:
+    if not elm_voltreg:
         return
     regulator_params_m: dict[str, rlf.RegulatorParameters] = {}  # key is the FID
-    if typ_voltreg is not None:
-        if use_name_as_id:
-            # Reindex the types by their FID, used by the regulators
-            typ_voltreg = typ_voltreg.reset_index(drop=False).set_index("FID")
-        typ_voltreg_to_rp(
-            typ_voltreg=typ_voltreg,
-            regulator_params=regulator_params_m,
-            use_name_as_id=use_name_as_id,
-            multi_phase=False,
-        )
+    typ_voltreg_to_rp(typ_voltreg=typ_voltreg, regulator_params=regulator_params_m, multi_phase=False)
     regulator_params = {
         fid: RegulatorParameters(
             id=rp.id,
@@ -78,25 +65,25 @@ def voltreg_to_regulators(
         for fid, rp in regulator_params_m.items()
     }
 
-    for idx in elm_voltreg.index:
-        check_elm_voltreg(elm_voltreg, idx)
-        type_id = elm_voltreg.at[idx, "typ_id"]  # FID of the regulator type
+    for row in elm_voltreg.values():
+        idx = row.id
+        check_elm_voltreg(row)
+        type_id = row["typ_id"]  # FID of the regulator type
         if type_id not in regulator_params:
             msg = f"The step-voltage regulator {idx!r} has an unknown type {type_id!r}."
             logger.error(msg)
             raise RoseauLoadFlowException(msg=msg, code=RoseauLoadFlowExceptionCode.DGS_BAD_TYPE_ID)
-        bus1 = buses[sta_cubic.at[elm_voltreg.at[idx, "buss"], "cterm"]]
-        bus2 = buses[sta_cubic.at[elm_voltreg.at[idx, "busl"], "cterm"]]
-        u_ref = _get(elm_voltreg, idx, "usetp")
-        maxload = _get(elm_voltreg, idx, "maxload")
+        bus1 = cubicle_buses[row["buss"]]
+        bus2 = cubicle_buses[row["busl"]]
+        u_ref = row.get("usetp")
         regulators[idx] = VoltageRegulator(
             id=idx,
             bus1=bus1,
             bus2=bus2,
             parameters=regulator_params[type_id],
-            u_ref=1.0 if u_ref is None else float(u_ref),  # type: ignore[arg-type]
-            max_loading=1.0 if maxload is None else float(maxload) / 100,  # type: ignore[arg-type]
-            geometry=regulator_geometry(elm_voltreg, idx, bus1=bus1, bus2=bus2),
+            u_ref=1.0 if u_ref is None else u_ref,
+            max_loading=row.get("maxload", 100) / 100,
+            geometry=regulator_geometry(row, bus1=bus1, bus2=bus2),
         )
 
 

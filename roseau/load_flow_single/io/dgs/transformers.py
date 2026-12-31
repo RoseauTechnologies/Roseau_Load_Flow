@@ -2,18 +2,18 @@ import logging
 import math
 from collections.abc import Iterable, Iterator
 
-import pandas as pd
 import shapely
 
+from roseau.load_flow.exceptions import RoseauLoadFlowException, RoseauLoadFlowExceptionCode
+from roseau.load_flow.io.dgs.constants import TRANSFORMER_TAP_SIDE_REVERSE
+from roseau.load_flow.io.dgs.transformers import compute_tap
 from roseau.load_flow.io.dgs.utils import (
     DGSData,
-    clean_id,
+    DGSTable,
     generate_extra_rlf_data,
     get_id_to_fid_map,
-    parse_extra_rlf_data,
 )
 from roseau.load_flow.typing import Id
-from roseau.load_flow.units import Q_
 from roseau.load_flow.utils import warn_external
 from roseau.load_flow_single.io.dgs.pwf import STA_CUBIC_FID_INDEX, STA_CUBIC_OBJ_ID_INDEX
 from roseau.load_flow_single.models import Bus, Transformer, TransformerParameters
@@ -24,104 +24,42 @@ logger = logging.getLogger(__name__)
 #
 # DGS -> RLF
 #
-def typ_tr2_to_tp(
-    typ_tr: pd.DataFrame,
-    tr_params: dict[str, TransformerParameters],
-    tr_taps: dict[str, float],
-    use_name_as_id: bool,
-) -> None:
-    """Generate transformer parameters from the "TypTr2" dataframe.
-
-    Args:
-        typ_tr:
-            The "TypTr2" dataframe containing transformer parameters data.
-
-        tr_params:
-            The dictionary to store the parameters into indexed by the type's FID.
-
-        tr_taps:
-            The dictionary to store the tap positions into indexed by the type's FID.
-
-        use_name_as_id:
-            Whether to use the type's ``loc_name`` as its ID or the FID.
-    """
-    has_manuf = "manuf" in typ_tr.columns
-    has_desc0 = "desc:0" in typ_tr.columns
-    for fid in typ_tr.index:
-        name = clean_id(typ_tr.at[fid, "loc_name"])
-        type_id = name if use_name_as_id else fid
-        sn = Q_(typ_tr.at[fid, "strn"], "MVA")  # The nominal power of the transformer (MVA)
-        uhv = Q_(typ_tr.at[fid, "utrn_h"], "kV")  # Phase-to-phase nominal voltage of the HV side (kV)
-        ulv = Q_(typ_tr.at[fid, "utrn_l"], "kV")  # Phase-to-phase nominal voltage of the LV side (kV)
-        i0 = Q_(typ_tr.at[fid, "curmg"], "percent")  # Current during off-load test (%)
-        p0 = Q_(typ_tr.at[fid, "pfe"], "kW")  # Losses during off-load test (kW)
-        psc = Q_(typ_tr.at[fid, "pcutr"], "kW")  # Losses during short-circuit test (kW)
-        vsc = Q_(typ_tr.at[fid, "uktr"], "percent")  # Voltages on LV side during short-circuit test (%)
-        fn = Q_(typ_tr.at[fid, "frnom"], "Hz")  # Nominal frequency (Hz)
-        whv = typ_tr.at[fid, "tr2cn_h"]  # Vector Group: HV-Side
-        wlv = typ_tr.at[fid, "tr2cn_l"]  # Vector Group: LV-Side
-        clock = typ_tr.at[fid, "nt2ag"]  # Vector Group: Phase Shift
-        vg = f"{whv}{wlv.lower()}{clock}"
-        manufacturer = typ_tr.at[fid, "manuf"] if has_manuf else None
-        extra_data = parse_extra_rlf_data(typ_tr.at[fid, "desc:0"]) if has_desc0 else {}
-
-        # Generate transformer parameters
-        tr_params[fid] = TransformerParameters.from_open_and_short_circuit_tests(
-            id=type_id,
-            vg=vg,
-            uhv=uhv,
-            ulv=ulv,
-            sn=sn,
-            p0=p0,
-            i0=i0,
-            psc=psc,
-            vsc=vsc,
-            fn=fn,
-            manufacturer=manufacturer,
-            **extra_data,
-        )
-        tr_taps[fid] = typ_tr.at[fid, "dutap"]
-
-
 def elm_tr2_to_transformers(
-    elm_tr: pd.DataFrame,
+    elm_tr: DGSTable,
     transformers: dict[Id, Transformer],
-    buses: dict[str, Bus],
-    sta_cubic: pd.DataFrame,
-    tr_taps: dict[str, float],
+    cubicle_buses: dict[str, Bus],
+    typ_tr: DGSTable,
     tr_params: dict[str, TransformerParameters],
 ) -> None:
     """Generate the transformers of the network.
 
     Args:
         elm_tr:
-            The "ElmTr2" dataframe containing the transformer data.
+            The "ElmTr2" table containing the transformer data.
 
         transformers:
             The dictionary to store the transformers into.
 
-        buses:
-            The dictionary of the all buses indexed by their FID.
+        cubicle_buses:
+            The dictionary of the buses indexed by the FID of their cubicles.
 
-        sta_cubic:
-            The "StaCubic" dataframe of cubicles indexed by their FID.
-
-        tr_taps:
-            The dictionary of all transformers tap positions indexed by the type's FID.
+        typ_tr:
+            The "TypTr2" table containing the tap changers data.
 
         tr_params:
             The dictionary of all transformers parameters indexed by their FID.
     """
-    has_maxload = "maxload" in elm_tr.columns
-    for idx in elm_tr.index:
-        tr_id = clean_id(idx)
-        typ_id = elm_tr.at[idx, "typ_id"]  # FID of the transformer type
-        tap = 1.0 - elm_tr.at[idx, "nntap"] * tr_taps[typ_id] / 100
-        bus_hv = buses[sta_cubic.at[elm_tr.at[idx, "bushv"], "cterm"]]
-        bus_lv = buses[sta_cubic.at[elm_tr.at[idx, "buslv"], "cterm"]]
-        maxload = Q_(elm_tr.at[idx, "maxload"] if has_maxload else 100, "percent")
-        # petersen = elm_tr.at[idx, "cpeter_l"]  # Petersen coil
-        # z_gnd = elm_tr.at[idx, "re0tr_l"] + 1j * elm_tr.at[idx, "xe0tr_l"]  # Grounding impedance
+    for row in elm_tr.values():
+        tr_id = row.id
+        typ_id = row["typ_id"]  # FID of the transformer type
+        if typ_id not in tr_params:
+            msg = f"typ_id {typ_id!r} of transformer {tr_id!r} was not found in the 'TypTr2' table"
+            logger.error(msg)
+            raise RoseauLoadFlowException(msg=msg, code=RoseauLoadFlowExceptionCode.DGS_BAD_TYPE_ID)
+        bus_hv = cubicle_buses[row["bushv"]]
+        bus_lv = cubicle_buses[row["buslv"]]
+        # petersen = row["cpeter_l"]  # Petersen coil
+        # z_gnd = row["re0tr_l"] + 1j * row["xe0tr_l"]  # Grounding impedance
         # Transformers do not have geometries, use the buses
         geometry = (
             shapely.LineString([bus_hv.geometry, bus_lv.geometry]).centroid  # type: ignore
@@ -133,8 +71,8 @@ def elm_tr2_to_transformers(
             bus_hv=bus_hv,
             bus_lv=bus_lv,
             parameters=tr_params[typ_id],
-            tap=tap,
-            max_loading=maxload,
+            tap=compute_tap(typ_tr[typ_id], row),
+            max_loading=row.get("maxload", 100) / 100,
             geometry=geometry,
         )
 
@@ -187,11 +125,10 @@ def tp_to_typ_tr2(transformer_params: Iterable[TransformerParameters], fid_count
                 "insulation": tp.insulation,
             }
         )
-        if (fn := tp.fn) is None:
+        frnom = tp._fn
+        if frnom is None:
             warn_external(f"Transformer parameters {tp.id!r} has no nominal frequency. Setting it to 50 Hz.")
             frnom = 50.0
-        else:
-            frnom = fn.m_as("Hz")
         values.append(
             [
                 next(fid_counter),  # FID
@@ -199,23 +136,23 @@ def tp_to_typ_tr2(transformer_params: Iterable[TransformerParameters], fid_count
                 tp.id,  # loc_name
                 None,  # fold_id
                 frnom,  # frnom
-                tp.sn.m_as("MVA"),  # strn
+                tp._sn / 1e6,  # strn (MVA)
                 3,  # nt2ph
                 tp.whv,  # tr2cn_h
                 tp.wlv.upper(),  # tr2cn_l
                 tp.clock,  # nt2ag
-                tp.uhv.m_as("kV"),  # utrn_h
-                tp.ulv.m_as("kV"),  # utrn_l
-                tp.vsc.m_as("percent"),  # uktr
-                tp.psc.m_as("kW"),  # pcutr
+                tp._uhv / 1e3,  # utrn_h (kV)
+                tp._ulv / 1e3,  # utrn_l (kV)
+                tp.vsc.m * 100,  # uktr (percent)
+                tp.psc.m / 1e3,  # pcutr (kW)
                 0,  # uk0tr TODO
                 0,  # ur0tr TODO
-                tp.p0.m_as("kW"),  # pfe
-                tp.i0.m_as("percent"),  # curmg
+                tp.p0.m / 1e3,  # pfe (kW)
+                tp.i0.m * 100,  # curmg (percent)
                 100,  # zx0hl_n
                 0,  # rtox0_n
                 0,  # tapchtype
-                0,  # tap_side
+                TRANSFORMER_TAP_SIDE_REVERSE["LV"],  # tap_side, RLF only supports a LV-side tap changer
                 DU_TAP,  # dutap
                 0,  # phitr
                 0,  # nntap0
@@ -258,7 +195,7 @@ def transformers_to_elm_tr2(
         cubic_hv, cubic_lv = sta_cubic[tr.id]
         cubic_hv[STA_CUBIC_OBJ_ID_INDEX] = fid
         cubic_lv[STA_CUBIC_OBJ_ID_INDEX] = fid
-        nntap_float = 100 * (1.0 - tr.tap) / DU_TAP
+        nntap_float = 100 * (tr.tap - 1.0) / DU_TAP  # tap changer is on the LV side, see tp_to_typ_tr2
         nntap = round(nntap_float)
         if not math.isclose(nntap_float, nntap, abs_tol=0.1):
             warn_external(
@@ -276,7 +213,7 @@ def transformers_to_elm_tr2(
                 cubic_hv[STA_CUBIC_FID_INDEX],  # bushv
                 cubic_lv[STA_CUBIC_FID_INDEX],  # buslv
                 nntap,  # nntap
-                tr.max_loading.m_as("percent"),  # maxload
+                tr._max_loading * 100,  # maxload (percent)
                 0,  # cneutcon
                 0,  # cgnd_l
                 0,  # cpeter_l
