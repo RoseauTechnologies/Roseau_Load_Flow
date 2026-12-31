@@ -1,12 +1,9 @@
 import json
 import logging
-from collections.abc import Iterator, Mapping
-from typing import Any, Final, Self, TypedDict
+from collections.abc import Iterable, Iterator, Mapping
+from typing import Any, Final, Literal, NoReturn, Self, TypedDict
 
-import numpy as np
-import pandas as pd
 import shapely
-from typing_extensions import TypeIs
 
 from roseau.load_flow.exceptions import RoseauLoadFlowException, RoseauLoadFlowExceptionCode
 from roseau.load_flow.typing import Id, JsonDict
@@ -50,14 +47,76 @@ class DGSData(TypedDict):
     Values: list[list[str | float | None]]
 
 
-def dgs_dict_to_df(data: Mapping[str, Any], name: str, index_col: str) -> pd.DataFrame:
-    """Transform a DGS dictionary of elements into a dataframe indexed by the element ID."""
-    df = pd.DataFrame(columns=data[name]["Attributes"], data=data[name]["Values"]).set_index(index_col)
-    if not df.index.is_unique:
-        msg = f"{name} has non-unique loc_name values, cannot use them as IDs."
+class DGSRow(dict[str, Any]):
+    """A row of a DGS table: the values indexed by the names of their attributes.
+
+    A required attribute is read with ``row["name"]``, which raises an explicit error if the table
+    does not have it. An optional attribute is read with ``row.get("name")``, which is None if the
+    attribute is missing or null.
+    """
+
+    __slots__ = ("id", "table_name")
+
+    def __init__(
+        self,
+        table_name: str,
+        attributes: Iterable[str],
+        values: Iterable[Any],
+        id_attribute: Literal["FID", "loc_name"],
+    ) -> None:
+        # The rows of the exported lines may be shorter than the attributes (GPS coordinates)
+        super().__init__(zip(attributes, values, strict=False))
+        self.table_name = table_name
+        self.id: Id = self[id_attribute]
+        """The ID of the element in the network, the references between the tables always use ``FID``."""
+
+    def __missing__(self, attribute: str) -> NoReturn:
+        msg = f"The {self.table_name!r} table of the DGS data is missing the required attribute {attribute!r}."
         logger.error(msg)
-        raise RoseauLoadFlowException(msg=msg, code=RoseauLoadFlowExceptionCode.DGS_NON_UNIQUE_NAME)
-    return df
+        raise RoseauLoadFlowException(msg=msg, code=RoseauLoadFlowExceptionCode.DGS_MISSING_REQUIRED_DATA)
+
+
+type DGSTable = dict[str, DGSRow]
+"""The rows of a DGS table indexed by their ``FID``."""
+
+
+def read_dgs_table(
+    data: Mapping[str, DGSData], name: str, *, use_name_as_id: bool = False, required: bool = False
+) -> DGSTable:
+    """Read a table of the DGS data.
+
+    Args:
+        data:
+            The DGS data.
+
+        name:
+            The name of the table, i.e. the name of the PowerFactory class.
+
+        use_name_as_id:
+            If True, the ID of the rows is their ``loc_name``, otherwise it is their ``FID``.
+
+        required:
+            If True, raise an error if the table is missing, otherwise return an empty table.
+
+    Returns:
+        The rows of the table indexed by their ``FID``.
+    """
+    if name not in data:
+        if not required:
+            return {}
+        msg = f"The DGS data is missing the required table {name!r}."
+        logger.error(msg)
+        raise RoseauLoadFlowException(msg=msg, code=RoseauLoadFlowExceptionCode.DGS_MISSING_REQUIRED_DATA)
+    id_attribute = "loc_name" if use_name_as_id else "FID"
+    attributes = data[name]["Attributes"]
+    rows = [DGSRow(name, attributes, values, id_attribute) for values in data[name]["Values"]]
+    table = {row["FID"]: row for row in rows}
+    for attribute, nb_unique in (("FID", len(table)), (id_attribute, len({row.id for row in rows}))):
+        if nb_unique != len(rows):
+            msg = f"{name} has non-unique {attribute} values, cannot use them as IDs."
+            logger.error(msg)
+            raise RoseauLoadFlowException(msg=msg, code=RoseauLoadFlowExceptionCode.DGS_NON_UNIQUE_NAME)
+    return table
 
 
 def parse_dgs_version(data: Mapping[str, Any]) -> tuple[int, ...]:
@@ -87,9 +146,9 @@ def parse_elm_net(data: Mapping[str, Any]) -> tuple[str, float | None]:
     return values[index["loc_name"]], (values[index["frnom"]] if "frnom" in index else None)
 
 
-def parse_extra_rlf_data(desc: str) -> dict[str, str]:
-    """Parse the extra data from the RLF marker in the description of an element."""
-    if desc.startswith(RLF_MARKER):
+def parse_extra_rlf_data(desc: str | None) -> dict[str, Any]:
+    """Parse the extra data from the RLF marker in the description of an element, if any."""
+    if desc is not None and desc.startswith(RLF_MARKER):
         return json.loads(desc[len(RLF_MARKER) :])
     else:
         return {}
@@ -100,23 +159,20 @@ def generate_extra_rlf_data(data: JsonDict) -> str:
     return f"{RLF_MARKER}{json.dumps(data)}"
 
 
-def has_typ_lne(typ_lne: pd.DataFrame | None) -> TypeIs[pd.DataFrame]:
+def check_typ_lne(typ_lne: DGSTable) -> None:
     """Check if the network contains line types and warn if not."""
-    if typ_lne is None:
+    if not typ_lne:
         msg = (
             "The network contains lines but it is missing line types (TypLne). Please copy all line "
             "types from the library to the project before exporting otherwise a LineParameter object "
             "will be created for each line."
         )
         warn_external(msg)
-        return False
-    else:
-        return True
 
 
-def has_typ_tr2(typ_tr2: pd.DataFrame | None) -> TypeIs[pd.DataFrame]:
+def check_typ_tr2(typ_tr2: DGSTable) -> None:
     """Check if the network contains transformer types and raise an exception if not."""
-    if typ_tr2 is None:
+    if not typ_tr2:
         msg = (
             "The network contains transformers but it is missing transformer types (TypTr2). Please "
             "copy all transformer types from the library to the project before exporting and try "
@@ -124,8 +180,6 @@ def has_typ_tr2(typ_tr2: pd.DataFrame | None) -> TypeIs[pd.DataFrame]:
         )
         logger.error(msg)
         raise RoseauLoadFlowException(msg=msg, code=RoseauLoadFlowExceptionCode.DGS_MISSING_REQUIRED_DATA)
-    else:
-        return True
 
 
 def linestring_to_gps_coords(geom: shapely.Geometry | None) -> dict[str, str]:
@@ -165,36 +219,30 @@ def get_id_to_fid_map(dgs_data: DGSData) -> dict[Any, str]:
     return {v[id_idx]: v[fid_idx] for v in dgs_data["Values"]}  # type: ignore
 
 
-def gps_coords_to_linestring(elm_lne: pd.DataFrame, lne_idx: str) -> shapely.LineString | None:
-    """Convert GPS coordinates from the ElmLne dataframe to a LineString geometry."""
+def gps_coords_to_point(row: DGSRow) -> shapely.Point | None:
+    """Convert GPS coordinates from an ElmTerm or ElmCoup row to a Point geometry."""
+    lon, lat = row.get("GPSlon"), row.get("GPSlat")
+    return None if lon is None or lat is None else shapely.Point(lon, lat)
+
+
+def gps_coords_to_linestring(row: DGSRow) -> shapely.LineString | None:
+    """Convert GPS coordinates from an ElmLne row to a LineString geometry."""
     geometry = None
+    if "GPScoords:SIZEROW" not in row:
+        return geometry
+    line_id = row.id
     try:
-        nb_points = int(elm_lne.at[lne_idx, "GPScoords:SIZEROW"])
-        nb_cols = int(elm_lne.at[lne_idx, "GPScoords:SIZECOL"])
+        nb_points = int(row["GPScoords:SIZEROW"])
+        nb_cols = int(row["GPScoords:SIZECOL"])
         # We need at least 2 points with 2 columns (latitude and longitude)
         if nb_points == 0 or nb_cols == 0:
             pass  # nb_points is 0 -> no GPS points; nb_cols is 0 -> badly initialized GPS data by PwF
         elif nb_points == 1:
-            warn_external(f"Failed to read geometry data for line {lne_idx!r}: it has a single GPS point.")
+            warn_external(f"Failed to read geometry data for line {line_id!r}: it has a single GPS point.")
         else:
             assert nb_cols == 2, f"Expected 2 GPS columns (Latitude/Longitude), got {nb_cols}."
-            lat_cols = [f"GPScoords:{i}:0" for i in range(nb_points)]
-            lon_cols = [f"GPScoords:{i}:1" for i in range(nb_points)]
-            geometry = shapely.LineString(
-                shapely.points(
-                    elm_lne.loc[lne_idx, lon_cols].to_numpy(dtype=float),
-                    elm_lne.loc[lne_idx, lat_cols].to_numpy(dtype=float),
-                )  # type: ignore
-            )
+            points = [(float(row[f"GPScoords:{i}:1"]), float(row[f"GPScoords:{i}:0"])) for i in range(nb_points)]
+            geometry = shapely.LineString(points)
     except Exception as e:
-        warn_external(f"Failed to read geometry data for line {lne_idx!r}: {type(e).__name__}: {e}")
+        warn_external(f"Failed to read geometry data for line {line_id!r}: {type(e).__name__}: {e}")
     return geometry
-
-
-def clean_id(fid_or_name: Any, /) -> Id:
-    if isinstance(fid_or_name, np.integer):
-        return int(fid_or_name)
-    elif isinstance(fid_or_name, np.str_):
-        return str(fid_or_name)
-    else:
-        return fid_or_name

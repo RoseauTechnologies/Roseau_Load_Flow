@@ -1,14 +1,17 @@
 import logging
 from collections.abc import Iterable, Iterator
 
-import pandas as pd
-import shapely
-
 from roseau.load_flow.exceptions import RoseauLoadFlowException, RoseauLoadFlowExceptionCode
 from roseau.load_flow.io.dgs.constants import BUS_PHASES
-from roseau.load_flow.io.dgs.utils import DEFAULT_GPS_COORDS, DEFAULT_TERM_VMAX, DEFAULT_TERM_VMIN, DGSData, clean_id
+from roseau.load_flow.io.dgs.utils import (
+    DEFAULT_GPS_COORDS,
+    DEFAULT_TERM_VMAX,
+    DEFAULT_TERM_VMIN,
+    DGSData,
+    DGSTable,
+    gps_coords_to_point,
+)
 from roseau.load_flow.typing import Id
-from roseau.load_flow.units import Q_
 from roseau.load_flow.utils import warn_external
 from roseau.load_flow_single.models import Bus
 
@@ -18,35 +21,29 @@ logger = logging.getLogger(__name__)
 #
 # DGS -> RLF
 #
-def elm_term_to_buses(elm_term: pd.DataFrame, buses: dict[str, Bus], use_name_as_id: bool) -> None:
+def elm_term_to_buses(elm_term: DGSTable, buses: dict[str, Bus]) -> None:
     """Generate the buses of the network.
 
     Args:
         elm_term:
-            The "ElmTerm" dataframe containing the bus data.
+            The "ElmTerm" table containing the bus data.
 
         buses:
             The dictionary to store the buses into.
-
-        use_name_as_id:
-            Whether to use the bus's ``loc_name`` as its ID or the FID.
     """
-    has_geometry = "GPSlon" in elm_term.columns and "GPSlat" in elm_term.columns
-    has_vmax = "vmax" in elm_term.columns
-    has_vmin = "vmin" in elm_term.columns
-    for fid in elm_term.index:
-        name = clean_id(elm_term.at[fid, "loc_name"])
-        bus_id = name if use_name_as_id else fid
-        ph_tech = elm_term.at[fid, "phtech"]
-        u_nom = Q_(elm_term.at[fid, "uknom"], "kV")
-        u_max = elm_term.at[fid, "vmax"] if has_vmax else None
-        u_min = elm_term.at[fid, "vmin"] if has_vmin else None
+    for fid, row in elm_term.items():
+        name = row["loc_name"]
+        bus_id = row.id
+        ph_tech = row["phtech"]
+        u_nom = row["uknom"] * 1e3  # phase-to-phase voltage (V)
+        u_max = row.get("vmax")
+        u_min = row.get("vmin")
         phases = BUS_PHASES.get(ph_tech)
         if phases not in {"abc", "abcn"}:
             msg = f"Only three-phase buses are supported, bus with FID={fid!r} and loc_name={name!r} has Ph tech {ph_tech!r}."
             logger.error(msg)
             raise RoseauLoadFlowException(msg=msg, code=RoseauLoadFlowExceptionCode.DGS_BAD_PHASE_TECHNOLOGY)
-        geometry = shapely.Point(elm_term.at[fid, "GPSlon"], elm_term.at[fid, "GPSlat"]) if has_geometry else None
+        geometry = gps_coords_to_point(row)
         buses[fid] = Bus(
             id=bus_id,
             geometry=geometry,

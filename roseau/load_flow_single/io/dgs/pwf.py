@@ -47,6 +47,9 @@ def add_sta_cubic_value(
 
         sta_cubic:
             The StaCubic DGS data
+
+    Returns:
+        The newly added value for the StaCubic DGS data.
     """
     fid = next(fid_counter)
     it2p = [(phases.index(p) if p in phases else None) for p in "abc"]

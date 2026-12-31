@@ -8,11 +8,13 @@ import pandas as pd
 import pytest
 
 from roseau.load_flow.exceptions import RoseauLoadFlowException, RoseauLoadFlowExceptionCode
-from roseau.load_flow.io.dgs import dgs_dict_to_df, typ_lne_to_lp
 from roseau.load_flow.io.dgs.constants import GENERAL_LOAD_INPUT_MODE
-from roseau.load_flow.io.dgs.loads import compute_3phase_load_powers
+from roseau.load_flow.io.dgs.lines import typ_lne_to_lp
+from roseau.load_flow.io.dgs.loads import compute_3phase_load_powers, compute_q
+from roseau.load_flow.io.dgs.utils import DGSTable, read_dgs_table
 from roseau.load_flow.models import Line
 from roseau.load_flow.network import ElectricalNetwork
+from roseau.load_flow.typing import Id
 
 
 def test_from_dgs(dgs_network_path):
@@ -57,6 +59,9 @@ def test_from_dgs(dgs_network_path):
             # All other test networks have lines with shunt => ground
             assert pref_ids == {"pref (ground)"}, pref_ids
 
+    if dgs_network_path.stem == "Full_Example":
+        assert list(en.ground_connections) == ["gc (bus '11')"]  # Always the first bus with a neutral
+
 
 def test_from_dgs_no_line_type(dgs_special_networks_dir):
     path = dgs_special_networks_dir / "Line_Without_Type.json"
@@ -64,6 +69,8 @@ def test_from_dgs_no_line_type(dgs_special_networks_dir):
     dgs_json = json.loads(path.read_bytes())
     assert "ElmLne" in dgs_json
     assert "TypLne" not in dgs_json
+    dgs_json["ElmLne"]["Attributes"].insert(0, "maxload")
+    dgs_json["ElmLne"]["Values"][0].insert(0, 80.0)
     elm_lne = pd.DataFrame(data=dgs_json["ElmLne"]["Values"], columns=dgs_json["ElmLne"]["Attributes"]).set_index("FID")
 
     expected_msg = (
@@ -72,7 +79,7 @@ def test_from_dgs_no_line_type(dgs_special_networks_dir):
         r"exporting otherwise a LineParameter object will be created for each line."
     )
     with pytest.warns(UserWarning, match=expected_msg):
-        en = ElectricalNetwork.from_dgs_file(path)
+        en = ElectricalNetwork.from_dgs_dict(dgs_json)
     en._check_validity(constructed=False)
 
     assert len(en.lines) == 1
@@ -84,6 +91,7 @@ def test_from_dgs_no_line_type(dgs_special_networks_dir):
     assert line.parameters.id == f"line {line.id!r}"
     assert line.length.m == elm_lne.at[line.id, "dline"]
     assert line.length.m == 10
+    assert line.max_loading.m == 0.8
     # Test impedances with line length taken into account
     zs, zm = line.z_line.m[0, :2]  # series and mutual components
     r0, r1 = elm_lne.at[line_id, "R0"], elm_lne.at[line_id, "R1"]
@@ -95,20 +103,51 @@ def test_from_dgs_no_line_type(dgs_special_networks_dir):
     npt.assert_allclose(line.parameters.z_line.m, line.z_line.m / line.length.m)
 
 
+def test_dgs_missing_required_data(dgs_networks_dir):
+    data = json.loads((dgs_networks_dir / "MV_LV_Transformer.json").read_text())
+    data["TypTr2"]["Attributes"][data["TypTr2"]["Attributes"].index("curmg")] = "other"
+    with pytest.raises(RoseauLoadFlowException) as e:
+        ElectricalNetwork.from_dgs_dict(data)
+    assert e.value.code == RoseauLoadFlowExceptionCode.DGS_MISSING_REQUIRED_DATA
+    assert e.value.msg == "The 'TypTr2' table of the DGS data is missing the required attribute 'curmg'."
+
+    del data["ElmXnet"]
+    with pytest.raises(RoseauLoadFlowException) as e:
+        ElectricalNetwork.from_dgs_dict(data)
+    assert e.value.code == RoseauLoadFlowExceptionCode.DGS_MISSING_REQUIRED_DATA
+    assert e.value.msg == "The DGS data is missing the required table 'ElmXnet'."
+
+
 def test_dgs_general_load_input_modes(dgs_special_networks_dir):
     path = dgs_special_networks_dir / "General_Load.json"
     data = json.loads(path.read_bytes())
-    elm_lod = dgs_dict_to_df(data, "ElmLod", index_col="FID")
-    load_id = elm_lod.index[0]
-    assert elm_lod.at[load_id, "mode_inp"] == "DEF"
-    expected_powers = compute_3phase_load_powers(elm_lod, load_id, i_sym=0, factor=1, load_type="General")
+    first_row = next(iter(read_dgs_table(data, "ElmLod").values()))
+    assert first_row["mode_inp"] == "DEF"
+    expected_powers = compute_3phase_load_powers(first_row, i_sym=0, factor=1, load_type="General")
     for mode_inp in GENERAL_LOAD_INPUT_MODE:
-        elm_lod.at[load_id, "mode_inp"] = mode_inp
+        first_row["mode_inp"] = mode_inp
         try:
-            powers = compute_3phase_load_powers(elm_lod, load_id, i_sym=0, factor=1, load_type="General")
+            powers = compute_3phase_load_powers(first_row, i_sym=0, factor=1, load_type="General")
         except NotImplementedError:
             continue
         npt.assert_allclose(powers, expected_powers, atol=1e-5, err_msg=f"Input Mode: {mode_inp!r}")
+
+
+def test_dgs_reactive_power():
+    assert compute_q(s=5, p=-3, pf_recap=0) == -4  # Q follows the sign of P
+    assert compute_q(s=5, p=0, pf_recap=0) == 5  # Purely reactive load
+    assert compute_q(s=9.99999, p=10, pf_recap=0) == 0  # S slightly lower than P because of rounding
+
+
+@pytest.mark.parametrize(("tap_side", "nntap0", "expected_tap"), ((0, 0, 1 / 1.05), (1, 0, 1.05), (1, 1, 1.025)))
+def test_dgs_transformer_tap(dgs_networks_dir, tap_side, nntap0, expected_tap):
+    data = json.loads((dgs_networks_dir / "MV_LV_Transformer.json").read_text())
+    typ_tr2, elm_tr2 = data["TypTr2"], data["ElmTr2"]
+    for name, value in {"dutap": 2.5, "tap_side": tap_side, "nntap0": nntap0}.items():
+        typ_tr2["Values"][0][typ_tr2["Attributes"].index(name)] = value
+    elm_tr2["Values"][0][elm_tr2["Attributes"].index("nntap")] = 2
+    (transformer,) = ElectricalNetwork.from_dgs_dict(data).transformers.values()
+    npt.assert_allclose(transformer.tap, expected_tap)
 
 
 def test_dgs_switches(dgs_special_networks_dir, tmp_path):
@@ -156,46 +195,51 @@ def test_dgs_switches(dgs_special_networks_dir, tmp_path):
     assert not open_switch.closed
 
 
+def _fid_to_name(data: dict, table_name: str) -> dict[Id, str]:
+    return {fid: row["loc_name"] for fid, row in read_dgs_table(data, table_name).items()}
+
+
+def _make_typ_lne(fid: str, **attrs) -> DGSTable:
+    return read_dgs_table(
+        {"TypLne": {"Attributes": ["FID", *attrs.keys()], "Values": [[fid, *attrs.values()]]}}, "TypLne"
+    )
+
+
 def test_generate_typ_lne_errors(monkeypatch):
     # Small number of conductor (not in (3, 4)
-    typ_line = pd.DataFrame(
-        data={"loc_name": "lt1", "nneutral": [0], "nlnph": [1]},
-        index=pd.Index(["1"], name="FID"),
-    )
+    typ_line = _make_typ_lne("1", loc_name="lt1", nneutral=0, nlnph=1)
     with pytest.raises(RoseauLoadFlowException) as e:
-        typ_lne_to_lp(typ_lne=typ_line, line_params={}, use_name_as_id=False)
+        typ_lne_to_lp(typ_lne=typ_line, line_params={})
     assert e.value.msg == (
         "The number of phases (1) of line type with FID='1' and loc_name='lt1' cannot be handled, it should be 3 or 4."
     )
     assert e.value.code == RoseauLoadFlowExceptionCode.DGS_BAD_PHASE_NUMBER
 
     # Too large impedance/shunt admittance matrices generated
-    typ_line = pd.DataFrame(
-        data={
-            "loc_name": "lt2",
-            "nneutral": [0],
-            "nlnph": [3],
-            "cohl_": [0],
-            "mlei": ["Cu"],
-            "imiso": [0],
-            "rline": [0.188],
-            "xline": [0.3283],
-            "lline": [1.045011],
-            "rline0": [0.188],
-            "xline0": [0.3283],
-            "lline0": [1.045011],
-            "rnline": [0],
-            "xnline": [0],
-            "lnline": [0],
-            "rpnline": [0],
-            "xpnline": [0],
-            "lpnline": [0],
-            "gline0": [0],
-            "bline0": [0],
-            "gline": [0],
-            "bline": [0],
-        },
-        index=pd.Index(["2"], name="FID"),
+    typ_line = _make_typ_lne(
+        "2",
+        loc_name="lt2",
+        nneutral=0,
+        nlnph=3,
+        cohl_=0,
+        mlei="Cu",
+        imiso=0,
+        rline=0.188,
+        xline=0.3283,
+        lline=1.045011,
+        rline0=0.188,
+        xline0=0.3283,
+        lline0=1.045011,
+        rnline=0,
+        xnline=0,
+        lnline=0,
+        rpnline=0,
+        xpnline=0,
+        lpnline=0,
+        gline0=0,
+        bline0=0,
+        gline=0,
+        bline=0,
     )
 
     def _sym_to_zy_good(*args, **kwargs):
@@ -204,7 +248,7 @@ def test_generate_typ_lne_errors(monkeypatch):
     with monkeypatch.context() as m:
         m.setattr("roseau.load_flow.io.dgs.lines.LineParameters._sym_to_zy", _sym_to_zy_good)
         line_params = {}
-        typ_lne_to_lp(typ_lne=typ_line, line_params=line_params, use_name_as_id=False)
+        typ_lne_to_lp(typ_lne=typ_line, line_params=line_params)
     npt.assert_allclose(line_params["2"].z_line.m, np.diag(np.array([1, 2, 3], dtype=complex)))
     npt.assert_allclose(line_params["2"].y_shunt.m, np.diag(np.array([1, 2, 3], dtype=complex)))
 
@@ -215,7 +259,7 @@ def test_generate_typ_lne_errors(monkeypatch):
     with monkeypatch.context() as m:
         m.setattr("roseau.load_flow.io.dgs.lines.LineParameters._sym_to_zy", _sym_to_zy_bad)
         with pytest.raises(RoseauLoadFlowException) as e:
-            typ_lne_to_lp(typ_lne=typ_line, line_params={}, use_name_as_id=False)
+            typ_lne_to_lp(typ_lne=typ_line, line_params={})
         assert e.value.msg == (
             "A 3x3 impedance matrix was expected for the line type with FID='2' and loc_name='lt2' but a 2x2 matrix was generated."
         )
@@ -228,9 +272,9 @@ def test_use_name_as_id(dgs_networks_dir, tmp_path):
     en_fid = ElectricalNetwork.from_dgs_file(dgs_path, use_name_as_id=False)
     en_name = ElectricalNetwork.from_dgs_file(dgs_path, use_name_as_id=True)
 
-    elm_term = dgs_dict_to_df(dgs_data, "ElmTerm", index_col="FID")["loc_name"].to_dict()
-    typ_lne = dgs_dict_to_df(dgs_data, "TypLne", index_col="FID")["loc_name"].to_dict()
-    typ_tr2 = dgs_dict_to_df(dgs_data, "TypTr2", index_col="FID")["loc_name"].to_dict()
+    elm_term = _fid_to_name(dgs_data, "ElmTerm")
+    typ_lne = _fid_to_name(dgs_data, "TypLne")
+    typ_tr2 = _fid_to_name(dgs_data, "TypTr2")
 
     lp_fid = {line.parameters.id: line.parameters for line in en_fid.lines.values()}
     lp_name = {line.parameters.id: line.parameters for line in en_name.lines.values()}
@@ -246,27 +290,25 @@ def test_use_name_as_id(dgs_networks_dir, tmp_path):
         assert typ_tr2[typ_tr2_fid] in tp_name
 
     # Check that elements are assigned the correct buses and types
-    elm_lne = dgs_dict_to_df(dgs_data, "ElmLne", index_col="FID")["loc_name"].to_dict()
+    elm_lne = _fid_to_name(dgs_data, "ElmLne")
     for line_fid in en_fid.lines.values():
         line_name = en_name.lines[elm_lne[line_fid.id]]
         assert line_name.parameters.id == typ_lne[line_fid.parameters.id]
         assert line_name.bus1.id == elm_term[line_fid.bus1.id]
         assert line_name.bus2.id == elm_term[line_fid.bus2.id]
-    elm_tr2 = dgs_dict_to_df(dgs_data, "ElmTr2", index_col="FID")["loc_name"].to_dict()
+    elm_tr2 = _fid_to_name(dgs_data, "ElmTr2")
     for tr_fid in en_fid.transformers.values():
         tr_name = en_name.transformers[elm_tr2[tr_fid.id]]
         assert tr_name.parameters.id == typ_tr2[tr_fid.parameters.id]
         assert tr_name.bus_hv.id == elm_term[tr_fid.bus_hv.id]
         assert tr_name.bus_lv.id == elm_term[tr_fid.bus_lv.id]
     elm_lod = (
-        dgs_dict_to_df(dgs_data, "ElmLodLV", index_col="FID")["loc_name"].to_dict()
-        | dgs_dict_to_df(dgs_data, "ElmLodmv", index_col="FID")["loc_name"].to_dict()
-        | dgs_dict_to_df(dgs_data, "ElmPvsys", index_col="FID")["loc_name"].to_dict()
+        _fid_to_name(dgs_data, "ElmLodLV") | _fid_to_name(dgs_data, "ElmLodmv") | _fid_to_name(dgs_data, "ElmPvsys")
     )
     for load_fid in en_fid.loads.values():
         load_name = en_name.loads[elm_lod[load_fid.id]]
         assert load_name.bus.id == elm_term[load_fid.bus.id]
-    elm_xnet = dgs_dict_to_df(dgs_data, "ElmXnet", index_col="FID")["loc_name"].to_dict()
+    elm_xnet = _fid_to_name(dgs_data, "ElmXnet")
     for source_fid in en_fid.sources.values():
         source_name = en_name.sources[elm_xnet[source_fid.id]]
         assert source_name.bus.id == elm_term[source_fid.bus.id]
@@ -308,16 +350,17 @@ def test_use_name_as_id(dgs_networks_dir, tmp_path):
 def test_dgs_external_grid_star_point(dgs_networks_dir, iintgnd, cgnd, floating_neutral, earthed_element):
     data = json.loads((dgs_networks_dir / "LV_Line.json").read_text())
     xnet = data["ElmXnet"]
-    xnet["Attributes"].append("cgnd")
+    xnet["Attributes"].extend(("cgnd", "phiini"))
     iintgnd_index = xnet["Attributes"].index("iintgnd")
     for values in xnet["Values"]:
         values[iintgnd_index] = iintgnd
-        values.append(cgnd)
+        values.extend((cgnd, 30))
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         en = ElectricalNetwork.from_dgs_dict(data, use_name_as_id=True)
     source = en.sources["LV source"]
     assert source.has_floating_neutral is floating_neutral
+    npt.assert_allclose(np.angle(source.voltages.m, deg=True), [30, -90, 150])
     earthed = [
         type(gc.element).__name__
         for gc in en.ground_connections.values()
@@ -344,6 +387,7 @@ def test_dgs_regulator_shapes_and_earthing(dgs_regulators_networks_dir):
     np.testing.assert_allclose(regulator.parameters.sn.m, np.sqrt(3) * 20e3 * 300, rtol=1e-6)  # Un is rounded
     np.testing.assert_allclose(regulator.parameters.un.m, 20e3, rtol=1e-6)
     assert regulator.parameters.u_range == 0.1
+    assert {(bus.min_voltage_level.m, bus.max_voltage_level.m) for bus in en.buses.values()} == {(0, 1.05)}
 
     # Closed deltas
     en = read("Closed_Delta_Lagging_103")

@@ -42,6 +42,11 @@ def dgs_network_path(request) -> Path:
 
 
 @pytest.fixture
+def dgs_networks_dir() -> Path:
+    return TEST_DGS_NETWORK_DIR
+
+
+@pytest.fixture
 def dgs_regulators_networks_dir() -> Path:
     return TEST_DGS_REGULATORS_NETWORKS_DIR
 

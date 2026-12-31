@@ -1,10 +1,9 @@
 import cmath
 import logging
+import math
 from collections.abc import Iterable, Iterator
 
-import pandas as pd
-
-from roseau.load_flow.io.dgs.utils import DGSData, clean_id
+from roseau.load_flow.io.dgs.utils import DGSData, DGSTable
 from roseau.load_flow.typing import Id
 from roseau.load_flow_single.io.dgs.pwf import STA_CUBIC_FID_INDEX, STA_CUBIC_OBJ_ID_INDEX
 from roseau.load_flow_single.models import Bus, VoltageSource
@@ -16,35 +15,30 @@ logger = logging.getLogger(__name__)
 # DGS -> RLF
 #
 def elm_xnet_to_sources(
-    elm_xnet: pd.DataFrame,
+    elm_xnet: DGSTable,
     sources: dict[Id, VoltageSource],
-    buses: dict[str, Bus],
-    sta_cubic: pd.DataFrame,
+    cubicle_buses: dict[str, Bus],
 ) -> None:
     """Generate the sources of the network from External Network data.
 
     Args:
         elm_xnet:
-            The "ElmXnet" dataframe containing the external network data.
+            The "ElmXnet" table containing the external network data.
 
         sources:
             The dictionary to store the sources into.
 
-        buses:
-            The dictionary of the all buses indexed by their FID.
-
-        sta_cubic:
-            The "StaCubic" dataframe of cubicles indexed by their FID.
+        cubicle_buses:
+            The dictionary of the buses indexed by the FID of their cubicles.
     """
-    has_phi_ini = "phiini" in elm_xnet.columns
-    for idx in elm_xnet.index:
-        src_id = clean_id(idx)
-        bus = buses[sta_cubic.at[elm_xnet.at[idx, "bus1"], "cterm"]]
-        setpoint = elm_xnet.at[idx, "usetp"]  # voltage setpoint (p.u.)
-        un = bus.nominal_voltage
-        phi = (elm_xnet.at[idx, "phiini"] * cmath.pi / 180) if has_phi_ini else 0.0  # angle (deg)
+    for row in elm_xnet.values():
+        src_id = row.id
+        bus = cubicle_buses[row["bus1"]]
+        setpoint = row["usetp"]  # voltage setpoint (p.u.)
+        un = bus._nominal_voltage
+        phi = math.radians(row.get("phiini", 0.0))  # angle (deg)
         assert un is not None, f"Bus {bus.id!r} of the source {src_id!r} has no nominal voltage"
-        voltage = un.m * cmath.rect(setpoint, phi)  # phase-to-phase voltage (V)
+        voltage = cmath.rect(un * setpoint, phi)  # phase-to-phase voltage (V)
         sources[src_id] = VoltageSource(id=src_id, bus=bus, voltage=voltage)
 
 
@@ -75,9 +69,9 @@ def sources_to_elm_xnet(
         fid = next(fid_counter)
         cubic = sta_cubic[source.id]
         cubic[STA_CUBIC_OBJ_ID_INDEX] = fid
-        u, phi = cmath.polar(source.voltage.m)
-        usetp = u / source.bus.nominal_voltage.m if source.bus.nominal_voltage is not None else 1.0
-        phiini = phi * 180 / cmath.pi
+        u, phi = cmath.polar(source._voltage)
+        usetp = u / source.bus._nominal_voltage if source.bus._nominal_voltage is not None else 1.0
+        phiini = math.degrees(phi)
         # bus1n is not specified because we don't connect the source's neutral to another bus
         values.append(
             [

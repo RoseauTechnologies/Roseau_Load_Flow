@@ -115,6 +115,17 @@ def test_to_from_dgs_roundtrip():
         en.to_dgs_dict()
 
 
+@pytest.mark.parametrize(("tap_side", "nntap0", "expected_tap"), ((0, 0, 1 / 1.05), (1, 0, 1.05), (1, 1, 1.025)))
+def test_dgs_transformer_tap(dgs_networks_dir, tap_side, nntap0, expected_tap):
+    data = json.loads((dgs_networks_dir / "MV_LV_Transformer.json").read_text())
+    typ_tr2, elm_tr2 = data["TypTr2"], data["ElmTr2"]
+    for name, value in {"dutap": 2.5, "tap_side": tap_side, "nntap0": nntap0}.items():
+        typ_tr2["Values"][0][typ_tr2["Attributes"].index(name)] = value
+    elm_tr2["Values"][0][elm_tr2["Attributes"].index("nntap")] = 2
+    (transformer,) = rlfs.ElectricalNetwork.from_dgs_dict(data).transformers.values()
+    np.testing.assert_allclose(transformer.tap, expected_tap)
+
+
 # PowerFactory 2022 exports of a source -> line -> step-voltage regulator -> 8 MW load feeder,
 # solved by PowerFactory with a continuous tap: Type A and Type B, with a reachable (1.03 p.u.) and
 # an unreachable (1.2 p.u., tap saturated) voltage setpoint.

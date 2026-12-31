@@ -144,6 +144,12 @@ TRANSFORMER_STAR_POINT: Final[dict[int, bool]] = {  # cgnd_l
     0: True,  # "Connected"
     1: False,  # "Not connected"
 }
+TRANSFORMER_TAP_SIDE: Final[dict[int, str]] = {  # tap_side
+    # TODO: 0=HV, 1=LV is inferred from the doc's "at Side:HV:LV", verify in PwF.
+    0: "HV",
+    1: "LV",
+}
+TRANSFORMER_TAP_SIDE_REVERSE: Final[dict[str, int]] = {v: k for k, v in TRANSFORMER_TAP_SIDE.items()}
 
 # Short-circuits
 SC_METHOD: Final[dict[int, str]] = {  # iopt_mde

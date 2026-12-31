@@ -2,8 +2,6 @@ import logging
 import math
 from collections.abc import Iterable, Iterator
 
-import pandas as pd
-
 from roseau.load_flow.exceptions import RoseauLoadFlowException, RoseauLoadFlowExceptionCode
 from roseau.load_flow.io.dgs.constants import (
     INSULATORS,
@@ -15,13 +13,13 @@ from roseau.load_flow.io.dgs.constants import (
 )
 from roseau.load_flow.io.dgs.utils import (
     DGSData,
-    clean_id,
+    DGSRow,
+    DGSTable,
     get_id_to_fid_map,
     gps_coords_to_linestring,
     linestring_to_gps_coords,
 )
 from roseau.load_flow.typing import Id
-from roseau.load_flow.units import Q_
 from roseau.load_flow.utils import warn_external
 from roseau.load_flow_single.io.dgs.pwf import STA_CUBIC_FID_INDEX, STA_CUBIC_OBJ_ID_INDEX
 from roseau.load_flow_single.models import Bus, Line, LineParameters
@@ -32,39 +30,36 @@ logger = logging.getLogger(__name__)
 #
 # DGS -> RLF
 #
-def typ_lne_to_lp(typ_lne: pd.DataFrame, line_params: dict[str, LineParameters], use_name_as_id: bool) -> None:
-    """Generate line parameters from the "TypLne" dataframe.
+def typ_lne_to_lp(typ_lne: DGSTable, line_params: dict[str, LineParameters]) -> None:
+    """Generate line parameters from the "TypLne" table.
 
     Args:
         typ_lne:
-            The "TypLne" dataframe containing line parameters data.
+            The "TypLne" table containing line parameters data.
 
         line_params:
             The dictionary to store the line parameters into indexed by the type's FID.
-
-        use_name_as_id:
-            Whether to use the type's ``loc_name`` as its ID or the FID.
     """
-    for fid in typ_lne.index:
-        name = clean_id(typ_lne.at[fid, "loc_name"])
-        type_id = name if use_name_as_id else fid
-        this_typ_lne: pd.Series = typ_lne.loc[fid]
-        if (n := this_typ_lne["nlnph"]) != 3:
+    for fid, row in typ_lne.items():
+        name = row["loc_name"]
+        type_id = row.id
+        if (n := row["nlnph"]) != 3:
             msg = f"Only 3 phase line are supported. Line type with FID={fid!r} and loc_name={name!r} has {n} phases."
             logger.error(msg)
             raise RoseauLoadFlowException(msg=msg, code=RoseauLoadFlowExceptionCode.DGS_BAD_PHASE_NUMBER)
 
         # Only the positive sequence impedance and admittance are used
-        z_line = complex(this_typ_lne["rline"], this_typ_lne["xline"])
-        y_shunt = complex(this_typ_lne["gline"], this_typ_lne["bline"]) * 1e-6
+        z_line = complex(row["rline"], row["xline"])
+        y_shunt = complex(row["gline"], row["bline"]) * 1e-6
 
         # Optional fields
-        sline = this_typ_lne.get("sline")
+        sline = row.get("sline")
         ampacity = sline * 1e3 if sline is not None else None
-        line_type = LINE_TYPES.get(this_typ_lne["cohl_"]) if "cohl_" in this_typ_lne else None
-        material = MATERIALS.get(this_typ_lne["mlei"]) if "mlei" in this_typ_lne else None
-        insulator = INSULATORS.get(this_typ_lne["imiso"]) if "imiso" in this_typ_lne else None
-        section = this_typ_lne.get("qurs") or None  # Sometimes it is zero!! replace by None in this case
+        line_type = LINE_TYPES.get(row.get("cohl_"))
+        material = MATERIALS.get(row.get("mlei"))
+        insulator = INSULATORS.get(row.get("imiso"))
+        # Sometimes the section is zero!! replace by None in this case
+        section = row.get("qurs") or None
 
         lp = LineParameters(
             id=type_id,
@@ -79,17 +74,12 @@ def typ_lne_to_lp(typ_lne: pd.DataFrame, line_params: dict[str, LineParameters],
         line_params[fid] = lp
 
 
-def typ_lne_from_elm_lne_to_lp(
-    elm_lne: pd.DataFrame, lne_idx: Id, line_params: dict[str, LineParameters]
-) -> LineParameters:
+def typ_lne_from_elm_lne_to_lp(row: DGSRow, line_params: dict[str, LineParameters]) -> LineParameters:
     """Generate line parameters for a certain line.
 
     Args:
-        elm_lne:
-            The "ElmLne" dataframe containing line parameters data.
-
-        lne_idx:
-            The ID of the line in the dataframe.
+        row:
+            The row of the line in the "ElmLne" table.
 
         line_params:
             The dictionary to store the line parameters into.
@@ -97,33 +87,33 @@ def typ_lne_from_elm_lne_to_lp(
     Returns:
         The generated line parameters.
     """
-    lne_series = elm_lne.loc[lne_idx]
-    assert isinstance(lne_series, pd.Series)
+    lne_id = row.id
 
     # Get a unique ID for the line parameters (contains the ID of the line)
-    typ_id = f"line {lne_idx!r}"
+    typ_id = f"line {lne_id!r}"
     i = 1
     while typ_id in line_params:
-        typ_id = f"line {lne_idx!r} ({i})"
+        typ_id = f"line {lne_id!r} ({i})"
         i += 1
 
     # Get the type of the line (overhead, underground)
-    line_type = LINE_TYPES.get(lne_series["inAir"]) if "inAir" in lne_series else None
+    line_type = LINE_TYPES.get(row.get("inAir"))
 
     # Get the cross-sectional area (mm²)
-    section = lne_series.get("crosssec") or None  # Sometimes it is zero!! replace by None in this case
+    # Sometimes it is zero!! replace by None in this case
+    section = row.get("crosssec") or None
 
     # Get the impedance and admittance matrices
     required_fields = ("X1", "R1", "G1", "B1")
-    missing_fields = tuple(f for f in required_fields if pd.isna(lne_series.get(f)))
+    missing_fields = tuple(f for f in required_fields if row.get(f) is None)
     if missing_fields:
-        msg = f"Lines with no 'typ_id' must define {required_fields}. Line {lne_idx!r} is missing {missing_fields}."
+        msg = f"Lines with no 'typ_id' must define {required_fields}. Line {lne_id!r} is missing {missing_fields}."
         logger.error(msg)
         raise RoseauLoadFlowException(msg=msg, code=RoseauLoadFlowExceptionCode.DGS_MISSING_REQUIRED_DATA)
-    length = lne_series["dline"]  # km
+    length = row["dline"]  # km
     # Only the positive sequence impedance and admittance are used
-    z_line = (lne_series["R1"] + 1j * lne_series["X1"]) / length  # Ω/km
-    y_shunt = (lne_series["G1"] + 1j * lne_series["B1"]) / length * 1e-6  # µS/km -> S/km
+    z_line = (row["R1"] + 1j * row["X1"]) / length  # Ω/km
+    y_shunt = (row["G1"] + 1j * row["B1"]) / length * 1e-6  # µS/km -> S/km
 
     lp = LineParameters(id=typ_id, z_line=z_line, y_shunt=y_shunt, line_type=line_type, section=section)
 
@@ -131,57 +121,50 @@ def typ_lne_from_elm_lne_to_lp(
 
 
 def elm_lne_to_lines(
-    elm_lne: pd.DataFrame,
+    elm_lne: DGSTable,
     lines: dict[Id, Line],
-    buses: dict[str, Bus],
-    sta_cubic: pd.DataFrame,
+    cubicle_buses: dict[str, Bus],
     line_params: dict[str, LineParameters],
 ) -> None:
     """Generate the lines of the network.
 
     Args:
         elm_lne:
-            The "ElmLne" dataframe containing the line data.
+            The "ElmLne" table containing the line data.
 
         lines:
             The dictionary to store the lines into.
 
-        buses:
-            The dictionary of the all buses indexed by their FID.
-
-        sta_cubic:
-            The "StaCubic" dataframe of cubicles indexed by their FID.
+        cubicle_buses:
+            The dictionary of the buses indexed by the FID of their cubicles.
 
         line_params:
             The dictionary of all lines parameters indexed by their FID. If the line does not define
             a type Id, a line parameters object will be created and stored in this dictionary.
     """
-    has_geometry = "GPScoords:SIZEROW" in elm_lne.columns
-    has_maxload = "maxload" in elm_lne.columns
-    for idx in elm_lne.index:
-        line_id = clean_id(idx)
-        typ_id = elm_lne.at[idx, "typ_id"]  # FID of the line type
-        bus1 = buses[sta_cubic.at[elm_lne.at[idx, "bus1"], "cterm"]]
-        bus2 = buses[sta_cubic.at[elm_lne.at[idx, "bus2"], "cterm"]]
-        length = elm_lne.at[idx, "dline"]
-        maxload = Q_(elm_lne.at[idx, "maxload"] if has_maxload else 100, "percent")
+    for row in elm_lne.values():
+        line_id = row.id
+        typ_id = row["typ_id"]  # FID of the line type
+        bus1 = cubicle_buses[row["bus1"]]
+        bus2 = cubicle_buses[row["bus2"]]
+        length = row["dline"]
 
         if typ_id in line_params:
             lp = line_params[typ_id]
-        elif pd.isna(typ_id):  # Missing line type, generate a new one
-            lp = typ_lne_from_elm_lne_to_lp(elm_lne=elm_lne, lne_idx=idx, line_params=line_params)
+        elif typ_id is None:  # Missing line type, generate a new one
+            lp = typ_lne_from_elm_lne_to_lp(row=row, line_params=line_params)
         else:
             msg = f"typ_id {typ_id!r} of line {line_id!r} was not found in the 'type_lne' table"
             logger.error(msg)
             raise RoseauLoadFlowException(msg=msg, code=RoseauLoadFlowExceptionCode.DGS_BAD_TYPE_ID)
-        geometry = gps_coords_to_linestring(elm_lne, idx) if has_geometry else None
+        geometry = gps_coords_to_linestring(row)
         lines[line_id] = Line(
             id=line_id,
             bus1=bus1,
             bus2=bus2,
             length=length,
             parameters=lp,
-            max_loading=maxload,
+            max_loading=row.get("maxload", 100) / 100,
             geometry=geometry,
         )
 
@@ -194,11 +177,11 @@ def lp_to_typ_lne(
     lp_uns: Iterable[set[float]],
     fid_counter: Iterator[str],
 ) -> DGSData:
-    """Generate the "TypLne" dataframe from line parameters.
+    """Generate the "TypLne" table from line parameters.
 
     Args:
         line_params:
-            An iterable of line parameters and their nominal voltage to convert to the dataframe.
+            An iterable of line parameters and their nominal voltage to convert to the table.
 
         lp_uns:
             An iterable of sets of nominal voltages of the buses connected to the lines of each line
@@ -208,7 +191,7 @@ def lp_to_typ_lne(
             An iterator to generate unique FIDs.
 
     Returns:
-        The "TypLne" dataframe.
+        The "TypLne" table.
     """
     attributes: list[str] = [
         "FID",  # Unique identifier for DGS file
@@ -381,7 +364,7 @@ def lines_to_elm_lne(
                 cubic2[STA_CUBIC_FID_INDEX],  # bus2
                 line._length,  # dline
                 1,  # nlnum
-                line.max_loading.m_as("percent"),  # maxload
+                line._max_loading * 100,  # maxload (percent)
                 *gps_coords.values(),
             ]
         )
