@@ -256,6 +256,20 @@ The data on these two screenshots translate to:
 ... )
 ```
 
+The zero-sequence parameters are optional. They are also read from the DGS files:
+
+- `uk0` and `ur0` (`uk0tr` and `ur0tr` in PowerFactory) give the zero-sequence series impedance
+  `z20`. When `uk0` is zero or missing, the zero-sequence parameters take their default values;
+- `zx0` and `rtox0` (`zx0hl_n` and `rtox0_n` in PowerFactory) give the zero-sequence magnetizing
+  admittance `ym0`. When `zx0` is zero or missing, `ym0` takes its default value. They are ignored
+  when the transformer has a delta winding, like in PowerFactory.
+
+The distribution of the zero-sequence leakage impedance between the windings (`zx0hl_h`) is not
+modelled: the magnetizing admittance is located on the HV side. The zero-sequence impedance seen from
+the LV side of _Yyn_ transformers is thus overestimated by the HV share of `uk0`. See
+[Magnetic core](../models/Transformer/Three_Phase_Transformer.md#magnetic-core) for the description of
+the zero-sequence parameters.
+
 (PowerFactory-Regulators)=
 
 #### Voltage regulators

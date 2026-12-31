@@ -7,21 +7,24 @@ from roseau.load_flow_single.models import TransformerParameters
 
 
 def test_from_roseau_load_flow():
-    lp_m = MultiTransformerParameters.from_open_and_short_circuit_tests(
+    tp_m = MultiTransformerParameters.from_open_and_short_circuit_tests(
         id="TP", vg="Yzn11", sn=50e3, uhv=20e3, ulv=400, p0=145, i0=0.018, psc=1350, vsc=0.04
     )
-    lp_s = TransformerParameters.from_roseau_load_flow(lp_m)
-    assert np.isclose(lp_s.z2.m, lp_m.z2.m)
-    assert np.isclose(lp_s.ym.m, lp_m.ym.m)
-    assert lp_s.vg == lp_m.vg
-    assert lp_s.id == lp_m.id
-    assert np.isclose(lp_s.sn.m, lp_m.sn.m)
-    assert np.isclose(lp_s.uhv.m, lp_m.uhv.m)
-    assert np.isclose(lp_s.ulv.m, lp_m.ulv.m)
-    assert np.isclose(lp_s.p0.m, lp_m.p0.m)
-    assert np.isclose(lp_s.i0.m, lp_m.i0.m)
-    assert np.isclose(lp_s.psc.m, lp_m.psc.m)
-    assert np.isclose(lp_s.vsc.m, lp_m.vsc.m)
+    tp_s = TransformerParameters.from_roseau_load_flow(tp_m)
+    assert np.isclose(tp_s.z2.m, tp_m.z2.m)
+    assert np.isclose(tp_s.ym.m, tp_m.ym.m)
+    assert tp_s.vg == tp_m.vg
+    assert tp_s.id == tp_m.id
+    assert np.isclose(tp_s.sn.m, tp_m.sn.m)
+    assert np.isclose(tp_s.uhv.m, tp_m.uhv.m)
+    assert np.isclose(tp_s.ulv.m, tp_m.ulv.m)
+    assert np.isclose(tp_s.p0.m, tp_m.p0.m)
+    assert np.isclose(tp_s.i0.m, tp_m.i0.m)
+    assert np.isclose(tp_s.psc.m, tp_m.psc.m)
+    assert np.isclose(tp_s.vsc.m, tp_m.vsc.m)
+    assert tp_s.core == tp_m.core
+    assert np.isclose(tp_s.z20, tp_m.z20)
+    assert np.isclose(tp_s.ym0, tp_m.ym0)
 
     lp_m_bad = MultiTransformerParameters.from_open_and_short_circuit_tests(
         id="Bad TP", vg="Ii0", sn=10e3, uhv=230, ulv=230, p0=90, i0=0.001, psc=280, vsc=0.028

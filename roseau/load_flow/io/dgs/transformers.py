@@ -45,19 +45,41 @@ def typ_tr2_to_tp[TP: TransformerParameters](typ_tr: DGSTable, tr_params: dict[s
         whv = row["tr2cn_h"]  # Vector Group: HV-Side
         wlv = row["tr2cn_l"]  # Vector Group: LV-Side
         clock = row["nt2ag"]  # Vector Group: Phase Shift
+        vg = f"{whv}{wlv.lower()}{clock}"
+        uhv = row["utrn_h"] * 1e3  # Phase-to-phase nominal voltage of the HV side (kV -> V)
+        ulv = row["utrn_l"] * 1e3  # Phase-to-phase nominal voltage of the LV side (kV -> V)
+        sn = row["strn"] * 1e6  # The nominal power of the transformer (MVA -> VA)
+        p0 = row["pfe"] * 1e3  # Losses during off-load test (kW -> W)
+        i0 = row["curmg"] / 100  # Current during off-load test (% -> ratio)
+        extra_data = parse_extra_rlf_data(row.get("desc:0"))
+        z20, ym0 = tp_class._compute_pwf_zero_sequence(
+            vg=vg,
+            uhv=uhv,
+            ulv=ulv,
+            sn=sn,
+            p0=p0,
+            i0=i0,
+            uk0=(row.get("uk0tr") or 0.0) / 100,  # Zero-sequence short-circuit voltage (% -> ratio)
+            ur0=(row.get("ur0tr") or 0.0) / 100,  # Real part of uk0 (% -> ratio)
+            zx0=row.get("zx0hl_n") or 0.0,  # Zero-sequence magnetizing impedance / uk0
+            rtox0=row.get("rtox0_n") or 0.0,  # Its R/X ratio
+            ignore_delta_zx0="core" not in extra_data,
+        )
         tr_params[fid] = tp_class.from_open_and_short_circuit_tests(
             id=row.id,
-            vg=f"{whv}{wlv.lower()}{clock}",
-            uhv=row["utrn_h"] * 1e3,  # Phase-to-phase nominal voltage of the HV side (kV -> V)
-            ulv=row["utrn_l"] * 1e3,  # Phase-to-phase nominal voltage of the LV side (kV -> V)
-            sn=row["strn"] * 1e6,  # The nominal power of the transformer (MVA -> VA)
-            p0=row["pfe"] * 1e3,  # Losses during off-load test (kW -> W)
-            i0=row["curmg"] / 100,  # Current during off-load test (% -> ratio)
+            vg=vg,
+            uhv=uhv,
+            ulv=ulv,
+            sn=sn,
+            p0=p0,
+            i0=i0,
             psc=row["pcutr"] * 1e3,  # Losses during short-circuit test (kW -> W)
             vsc=row["uktr"] / 100,  # Voltages on LV side during short-circuit test (% -> ratio)
             fn=row["frnom"],  # Nominal frequency (Hz)
+            z20=z20,
+            ym0=ym0,
             manufacturer=row.get("manuf"),
-            **parse_extra_rlf_data(row.get("desc:0")),
+            **extra_data,
         )
 
 

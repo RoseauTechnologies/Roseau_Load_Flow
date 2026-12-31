@@ -2,6 +2,7 @@ import json
 import warnings
 
 import numpy as np
+import numpy.testing as npt
 import pytest
 import shapely
 
@@ -124,6 +125,38 @@ def test_dgs_transformer_tap(dgs_networks_dir, tap_side, nntap0, expected_tap):
     elm_tr2["Values"][0][elm_tr2["Attributes"].index("nntap")] = 2
     (transformer,) = rlfs.ElectricalNetwork.from_dgs_dict(data).transformers.values()
     np.testing.assert_allclose(transformer.tap, expected_tap)
+
+
+def test_dgs_transformer_zero_sequence():
+    zb_hv, zb_lv = 20e3**2 / 100e3, 400**2 / 100e3
+    tp = rlfs.TransformerParameters.from_open_and_short_circuit_tests(
+        "TP",
+        vg="Yyn0",
+        uhv=20e3,
+        ulv=400,
+        sn=100e3,
+        p0=210,
+        i0=0.025,
+        psc=2150,
+        vsc=0.04,
+        z20=(0.03 + 0.04j) * zb_lv,
+        ym0=1 / ((0.3 + 0.4j) * zb_hv),
+        core="five-limb",
+        fn=50,
+    )
+    bus_hv = rlfs.Bus("HV", nominal_voltage=20e3)
+    bus_lv = rlfs.Bus("LV", nominal_voltage=400)
+    rlfs.VoltageSource("Source", bus=bus_hv, voltage=20e3)
+    rlfs.Transformer("Tr", bus_hv=bus_hv, bus_lv=bus_lv, parameters=tp)
+    data = rlfs.ElectricalNetwork.from_element(bus_hv).to_dgs_dict()
+
+    typ_tr2 = dict(zip(data["TypTr2"]["Attributes"], data["TypTr2"]["Values"][0], strict=True))
+    npt.assert_allclose([typ_tr2[k] for k in ("uk0tr", "ur0tr", "zx0hl_n", "rtox0_n")], [5, 3, 10, 0.75])
+
+    tp2 = rlfs.ElectricalNetwork.from_dgs_dict(data, use_name_as_id=True).transformers["Tr"].parameters
+    npt.assert_allclose(tp2.z20.m, tp.z20.m)
+    npt.assert_allclose(tp2.ym0.m, tp.ym0.m)
+    assert tp2.core == "five-limb"
 
 
 # PowerFactory 2022 exports of a source -> line -> step-voltage regulator -> 8 MW load feeder,

@@ -35,6 +35,16 @@ def remove_results(obj: object, /) -> None:
             remove_results(x)
 
 
+def remove_zero_sequence(net_dict: dict, /) -> None:
+    """Remove the zero-sequence parameters of the transformers.
+
+    They were added in version 5 after the first release (TODO: remove after version 6).
+    """
+    for tp in net_dict["transformers_params"]:
+        for key in ("z20", "ym0", "core"):
+            tp.pop(key, None)
+
+
 def test_to_dict():
     vn = 400
     source_bus = rlfs.Bus(id="source", geometry=Point(0.0, 0.0), min_voltage_level=0.9, nominal_voltage=vn)
@@ -161,6 +171,7 @@ def test_all_converters():
     expected_dict["name"] = "Network"
     expected_dict["regulators"] = []
     expected_dict["regulators_params"] = []
+    remove_zero_sequence(net_dict)
     assert_json_close(net_dict, expected_dict)
 
 
@@ -178,6 +189,7 @@ def test_from_dict_v3():
     expected_dict["name"] = "Network"
     expected_dict["regulators"] = []
     expected_dict["regulators_params"] = []
+    remove_zero_sequence(net_dict)
     assert_json_close(net_dict, expected_dict)
 
 

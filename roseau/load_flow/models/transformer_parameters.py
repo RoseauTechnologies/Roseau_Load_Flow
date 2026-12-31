@@ -12,7 +12,7 @@ import pandas as pd
 
 from roseau.load_flow.constants import SQRT3
 from roseau.load_flow.exceptions import RoseauLoadFlowException, RoseauLoadFlowExceptionCode
-from roseau.load_flow.types import TransformerCooling, TransformerInsulation
+from roseau.load_flow.types import TransformerCooling, TransformerCore, TransformerInsulation
 from roseau.load_flow.typing import Complex, Float, Id, JsonDict, QtyOrMag
 from roseau.load_flow.units import Q_, ureg_wraps
 from roseau.load_flow.utils import CatalogueMixin, Identifiable, JsonMixin, pretty_unit, warn_external
@@ -24,6 +24,21 @@ from roseau.load_flow_engine.cy_engine import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Zero-sequence magnetizing impedance of three-limb cores (p.u.), IEC 60076-8 Table 1
+_THREE_LIMB_ZM0 = 0.5
+# Zero-sequence resistance and reactance of zigzag LV windings over those of `z2`. Only the LV
+# windings carry the current: they have about half of the copper losses, and the leakage is the one
+# between the two halves of each winding
+_ZIGZAG_R20 = 0.5
+_ZIGZAG_X20 = 0.15  # Cahier technique Schneider Electric no. 18, Fig. 23: 0.1 to 0.2
+# PowerFactory's ratio of the magnetizing impedance to uk0 for transformers without zero-sequence magnetizing current
+_PWF_ZX0_OPEN = 1e6
+# Reluctance of the return path over that of a wound limb, for a yoke span of 0.8 times the limb height
+_RETURN_LIMBS_RELUCTANCE = {
+    TransformerCore.FOUR_LIMB: 2 * 0.8 + 1,  # one return limb, same cross-section as the wound limbs
+    TransformerCore.FIVE_LIMB: (2 * 0.8 / 0.7 + 1 / 0.57) / 2,  # two in parallel, sections of 0.7 (yokes) and 0.57
+}
 
 
 class TransformerParameters(Identifiable, JsonMixin, CatalogueMixin[pd.DataFrame]):
@@ -59,7 +74,9 @@ class TransformerParameters(Identifiable, JsonMixin, CatalogueMixin[pd.DataFrame
     """Allowed vector groups for transformers."""
     # fmt: on
 
-    @ureg_wraps(None, (None, None, None, "V", "V", "VA", "ohm", "S", "Hz", None, None, None, None, None))
+    @ureg_wraps(
+        None, (None, None, None, "V", "V", "VA", "ohm", "S", "Hz", "ohm", "S", None, None, None, None, None, None)
+    )
     def __init__(
         self,
         id: Id,
@@ -71,6 +88,9 @@ class TransformerParameters(Identifiable, JsonMixin, CatalogueMixin[pd.DataFrame
         z2: QtyOrMag[Complex],
         ym: QtyOrMag[Complex],
         fn: QtyOrMag[Float] | None = None,
+        z20: QtyOrMag[Complex] | None = None,
+        ym0: QtyOrMag[Complex] | None = None,
+        core: str | TransformerCore | None = None,
         manufacturer: str | None = None,
         range: str | None = None,
         efficiency: str | None = None,
@@ -116,6 +136,22 @@ class TransformerParameters(Identifiable, JsonMixin, CatalogueMixin[pd.DataFrame
                 and Siemens. It is only used when converting the transformer parameters to other
                 formats, like PowerFactory.
 
+            z20:
+                The zero-sequence series impedance located at the LV side of the transformer. By
+                default, it is equal to ``z2``, except for zigzag LV windings where it is estimated
+                as ``0.5 * r2 + 0.15j * x2``. Only for three-phase transformers.
+
+            ym0:
+                The zero-sequence magnetizing admittance located at the HV side of the transformer,
+                per winding like ``ym``. By default, it is estimated from ``core``. Only for
+                three-phase transformers.
+
+            core:
+                The magnetic core of the transformer: ``"bank"`` (three single-phase units),
+                ``"three-limb"`` (default), ``"four-limb"`` or ``"five-limb"``. It is only used to
+                estimate ``ym0`` and has no effect when ``ym0`` is provided. Only for three-phase
+                transformers.
+
             manufacturer:
                 The name of the manufacturer for the transformer. Informative only, it has no impact
                 on the load flow. It is filled automatically when the parameters when imported from
@@ -149,6 +185,7 @@ class TransformerParameters(Identifiable, JsonMixin, CatalogueMixin[pd.DataFrame
             fn = float(fn)
         z2 = complex(z2)
         ym = complex(ym)
+        core = TransformerCore(core) if core else None
 
         # Check
         if uhv < ulv:
@@ -170,12 +207,32 @@ class TransformerParameters(Identifiable, JsonMixin, CatalogueMixin[pd.DataFrame
         whv, wlv, clock = self.extract_windings(vg=vg)
 
         self._vg: str = f"{whv}{wlv}{clock}"  # normalized vector group
+
+        # Zero-sequence parameters
+        if (z20 is not None or ym0 is not None or core is not None) and self.type != "three-phase":
+            msg = (
+                f"Transformer parameters {id!r} with vector group {self._vg!r} cannot have zero-sequence "
+                f"parameters or a magnetic core type: z20, ym0 and core are only for three-phase transformers."
+            )
+            logger.error(msg)
+            raise RoseauLoadFlowException(msg=msg, code=RoseauLoadFlowExceptionCode.BAD_TRANSFORMER_PARAMETERS)
+        z20 = self._estimate_z20(wlv=wlv, z2=z2) if z20 is None else complex(z20)
+        if cmath.isclose(z20, 0, abs_tol=1e-8):
+            msg = f"Transformer parameters {id!r} has a null zero-sequence series impedance z20."
+            logger.error(msg)
+            raise RoseauLoadFlowException(msg=msg, code=RoseauLoadFlowExceptionCode.BAD_TRANSFORMER_IMPEDANCE)
+        if core is None and self.type == "three-phase":
+            core = TransformerCore.THREE_LIMB
+        ym0 = self._estimate_ym0(core=core, whv=whv, uhv=uhv, sn=sn, ym=ym) if ym0 is None else complex(ym0)
         self._sn: float = sn
         self._uhv: float = uhv
         self._ulv: float = ulv
         self._fn: float | None = fn
         self._z2: complex = z2
         self._ym: complex = ym
+        self._z20: complex = z20
+        self._ym0: complex = ym0
+        self._core: TransformerCore | None = core
         self._manufacturer: str | None = manufacturer
         self._range: str | None = range
         self._efficiency: str | None = efficiency
@@ -220,6 +277,7 @@ class TransformerParameters(Identifiable, JsonMixin, CatalogueMixin[pd.DataFrame
             ("i0", self._i0),
             ("psc", self._psc),
             ("vsc", self._vsc),
+            ("core", self._core),
             ("manufacturer", self._manufacturer),
             ("range", self._range),
             ("efficiency", self._efficiency),
@@ -327,6 +385,24 @@ class TransformerParameters(Identifiable, JsonMixin, CatalogueMixin[pd.DataFrame
         return Q_(self._ym, "S")
 
     @property
+    def z20(self) -> Q_[complex]:
+        """The zero-sequence series impedance of the transformer (Ohm)."""
+        return Q_(self._z20, "ohm")
+
+    @property
+    def ym0(self) -> Q_[complex]:
+        """The zero-sequence magnetizing admittance of the transformer (S)."""
+        return Q_(self._ym0, "S")
+
+    @property
+    def core(self) -> TransformerCore | None:
+        """The magnetic core of the transformer (three single-phase units, three-limb, ...).
+
+        It is None for single-phase and center-tapped transformers.
+        """
+        return self._core
+
+    @property
     def k(self) -> Q_[float]:
         """The transformation ratio of the transformer."""
         return Q_(self._k, "")
@@ -410,6 +486,28 @@ class TransformerParameters(Identifiable, JsonMixin, CatalogueMixin[pd.DataFrame
         """Return a pretty string representation of the transformer rating."""
         return f"{pretty_unit(self._sn, 'VA')} - {pretty_unit(self._uhv, 'V')} / {pretty_unit(self._ulv, 'V')}"
 
+    @staticmethod
+    def _estimate_z20(wlv: str, z2: complex) -> complex:
+        """Estimate the zero-sequence series impedance from the LV winding, whatever the magnetic core."""
+        if wlv[0] == "z":
+            return complex(_ZIGZAG_R20 * z2.real, _ZIGZAG_X20 * z2.imag)
+        return z2
+
+    @staticmethod
+    def _estimate_ym0(core: TransformerCore | None, whv: str, uhv: float, sn: float, ym: complex) -> complex:
+        """Estimate the zero-sequence magnetizing admittance of the HV windings from the type of the core."""
+        if core is None or core == TransformerCore.BANK:
+            return ym
+        elif core == TransformerCore.THREE_LIMB:
+            # The flux returns outside the core: linear and independent of the magnetizing current
+            zb = uhv**2 / sn
+            if whv[0] == "D":
+                zb *= 3
+            return 1 / (1j * _THREE_LIMB_ZM0 * zb)
+        else:
+            # The return path carries the flux of the three wound limbs
+            return ym * (1 + 3 * _RETURN_LIMBS_RELUCTANCE[core])
+
     @classmethod
     def _compute_zy(
         cls, vg: str, uhv: Float, ulv: Float, sn: Float, p0: Float, i0: Float, psc: Float, vsc: Float
@@ -452,6 +550,57 @@ class TransformerParameters(Identifiable, JsonMixin, CatalogueMixin[pd.DataFrame
         return z2, ym
 
     @classmethod
+    def _compute_pwf_zero_sequence(
+        cls,
+        vg: str,
+        uhv: Float,
+        ulv: Float,
+        sn: Float,
+        p0: Float,
+        i0: Float,
+        uk0: Float,
+        ur0: Float,
+        zx0: Float,
+        rtox0: Float,
+        ignore_delta_zx0: bool = True,
+    ) -> tuple[Complex | None, Complex | None]:
+        """Compute z20 and ym0 from PowerFactory's data, or None for the values that are not defined.
+
+        PowerFactory hides and neglects the magnetizing impedance when a delta winding short-circuits
+        it. Its value is only meaningful (``ignore_delta_zx0=False``) in the files exported by RLFS.
+        """
+        if not uk0:
+            return None, None
+        whv, wlv, _ = cls.extract_windings(vg=vg)
+
+        z20 = (ur0 + 1j * math.sqrt(max(uk0**2 - ur0**2, 0.0))) * ulv**2 / sn
+        if wlv[0] == "d":
+            z20 *= 3
+
+        if ignore_delta_zx0 and (whv[0] == "D" or wlv[0] == "d"):
+            _, ym = cls._compute_zy(vg=vg, uhv=uhv, ulv=ulv, sn=sn, p0=p0, i0=i0, psc=0.0, vsc=0.0)
+            return z20, ym
+        if not zx0:
+            return z20, None
+        zm0 = zx0 * uk0 * (rtox0 + 1j) / np.hypot(rtox0, 1) * uhv**2 / sn
+        if whv[0] == "D":
+            zm0 *= 3
+        return z20, 1 / zm0
+
+    def _to_pwf_zero_sequence(self) -> tuple[float, float, float, float]:
+        """Compute PowerFactory's uk0, ur0 (p.u.), zx0 and rtox0, the inverse of `_compute_pwf_zero_sequence`."""
+        zb_hv = self._uhv**2 / self._sn * (3 if self._whv[0] == "D" else 1)
+        zb_lv = self._ulv**2 / self._sn * (3 if self._wlv[0] == "d" else 1)
+        uk0 = abs(self._z20) / zb_lv
+        ur0 = self._z20.real / zb_lv
+        ym0_mag = abs(self._ym0)
+        if ym0_mag == 0:
+            return uk0, ur0, _PWF_ZX0_OPEN, 0.0
+        zx0 = 1 / (ym0_mag * zb_hv * uk0)
+        rtox0 = self._ym0.real / max(-self._ym0.imag, 1e-6 * ym0_mag)  # finite without a reactive part
+        return uk0, ur0, zx0, rtox0
+
+    @classmethod
     @ureg_wraps(
         None,
         (
@@ -468,6 +617,10 @@ class TransformerParameters(Identifiable, JsonMixin, CatalogueMixin[pd.DataFrame
             "kW",
             "percent",
             "kW",
+            "percent",
+            "percent",
+            None,
+            None,
             None,
             None,
             None,
@@ -490,6 +643,10 @@ class TransformerParameters(Identifiable, JsonMixin, CatalogueMixin[pd.DataFrame
         pc: QtyOrMag[Float],
         curmg: QtyOrMag[Float],
         pfe: QtyOrMag[Float],
+        uk0: QtyOrMag[Float] = 0.0,
+        ur0: QtyOrMag[Float] = 0.0,
+        zx0: Float = 0.0,
+        rtox0: Float = 0.0,
         # Roseau parameters
         manufacturer: str | None = None,
         range: str | None = None,
@@ -551,6 +708,27 @@ class TransformerParameters(Identifiable, JsonMixin, CatalogueMixin[pd.DataFrame
                 PwF parameter `pfe` (Magnetizing Impedance - No Load Losses). The magnetizing
                 impedance i.e. the power losses in (kW) obtained from the no-load test.
 
+            uk0:
+                PwF parameter `uk0tr` (Zero Sequence Impedance Short-Circuit Voltage). The
+                zero-sequence short-circuit voltage in (%). By default, or if it is zero, the
+                zero-sequence parameters take the default values of `TransformerParameters` and
+                `ur0`, `zx0` and `rtox0` are ignored. Only for three-phase transformers.
+
+            ur0:
+                PwF parameter `ur0tr` (Zero Sequence Impedance SHC-Voltage). The real part of the
+                zero-sequence short-circuit voltage in (%).
+
+            zx0:
+                PwF parameter `zx0hl_n` (Zero Sequence Magnetizing Impedance / uk0). The ratio of
+                the zero-sequence magnetizing impedance to `uk0`. By default, or if it is zero, the
+                zero-sequence magnetizing admittance takes the default value of
+                `TransformerParameters`. It is ignored for transformers with a delta winding, like
+                in PowerFactory, and the positive-sequence magnetizing admittance is used.
+
+            rtox0:
+                PwF parameter `rtox0_n` (Zero Sequence Magnetizing R/X ratio). The R/X ratio of the
+                zero-sequence magnetizing impedance.
+
             manufacturer:
                 The name of the manufacturer for the transformer. Informative only, it has no impact
                 on the load flow.
@@ -586,6 +764,18 @@ class TransformerParameters(Identifiable, JsonMixin, CatalogueMixin[pd.DataFrame
             logger.error(msg)
             raise RoseauLoadFlowException(msg=msg, code=RoseauLoadFlowExceptionCode.BAD_TRANSFORMER_TYPE)
 
+        z20, ym0 = cls._compute_pwf_zero_sequence(
+            vg=vg,
+            uhv=uhv * 1e3,
+            ulv=ulv * 1e3,
+            sn=sn * 1e6,
+            p0=pfe * 1e3,
+            i0=curmg / 100,
+            uk0=uk0 / 100,
+            ur0=ur0 / 100,
+            zx0=zx0,
+            rtox0=rtox0,
+        )
         return cls.from_open_and_short_circuit_tests(
             id=id,
             vg=vg,
@@ -596,6 +786,8 @@ class TransformerParameters(Identifiable, JsonMixin, CatalogueMixin[pd.DataFrame
             i0=curmg / 100,
             psc=pc * 1e3,
             vsc=uk / 100,
+            z20=z20,
+            ym0=ym0,
             manufacturer=manufacturer,
             range=range,
             efficiency=efficiency,
@@ -878,7 +1070,9 @@ class TransformerParameters(Identifiable, JsonMixin, CatalogueMixin[pd.DataFrame
     # Open and short circuit tests
     #
     @classmethod
-    @ureg_wraps(None, (None, None, None, "V", "V", "VA", "W", "", "W", "", "Hz", None, None, None, None, None))
+    @ureg_wraps(
+        None, (None, None, None, "V", "V", "VA", "W", "", "W", "", "Hz", "ohm", "S", None, None, None, None, None, None)
+    )
     def from_open_and_short_circuit_tests(
         cls,
         id: Id,
@@ -892,6 +1086,9 @@ class TransformerParameters(Identifiable, JsonMixin, CatalogueMixin[pd.DataFrame
         psc: QtyOrMag[Float],
         vsc: QtyOrMag[Float],
         fn: QtyOrMag[Float] | None = None,
+        z20: QtyOrMag[Complex] | None = None,
+        ym0: QtyOrMag[Complex] | None = None,
+        core: str | TransformerCore | None = None,
         manufacturer: str | None = None,
         range: str | None = None,
         efficiency: str | None = None,
@@ -942,6 +1139,22 @@ class TransformerParameters(Identifiable, JsonMixin, CatalogueMixin[pd.DataFrame
                 currently used in the transformer model as the transformer parameters already in Ohm
                 and Siemens. It is only used when converting the transformer parameters to other
                 formats, like PowerFactory.
+
+            z20:
+                The zero-sequence series impedance located at the LV side of the transformer. By
+                default, it is equal to ``z2``, except for zigzag LV windings where it is estimated
+                as ``0.5 * r2 + 0.15j * x2``. Only for three-phase transformers.
+
+            ym0:
+                The zero-sequence magnetizing admittance located at the HV side of the transformer,
+                per winding like ``ym``. By default, it is estimated from ``core``. Only for
+                three-phase transformers.
+
+            core:
+                The magnetic core of the transformer: ``"bank"`` (three single-phase units),
+                ``"three-limb"`` (default), ``"four-limb"`` or ``"five-limb"``. It is only used to
+                estimate ``ym0`` and has no effect when ``ym0`` is provided. Only for three-phase
+                transformers.
 
             manufacturer:
                 The name of the manufacturer for the transformer. Informative only, it has no impact
@@ -1007,6 +1220,9 @@ class TransformerParameters(Identifiable, JsonMixin, CatalogueMixin[pd.DataFrame
             z2=z2,
             ym=ym,
             fn=fn,
+            z20=z20,
+            ym0=ym0,
+            core=core,
             manufacturer=manufacturer,
             range=range,
             efficiency=efficiency,
@@ -1030,6 +1246,8 @@ class TransformerParameters(Identifiable, JsonMixin, CatalogueMixin[pd.DataFrame
                 wlv=self._wlv[0],
                 z2=self._z2,
                 ym=self._ym,
+                z20=self._z20,
+                ym0=self._ym0,
                 k=self._k * tap,
                 clock=self._clock,
             )
@@ -1064,6 +1282,8 @@ class TransformerParameters(Identifiable, JsonMixin, CatalogueMixin[pd.DataFrame
     #
     @classmethod
     def _from_dict(cls, data: JsonDict, *, include_results: bool = True) -> Self:
+        z20 = complex(*data["z20"]) if "z20" in data else None
+        ym0 = complex(*data["ym0"]) if "ym0" in data else None
         if "p0" in data:
             # TODO should we validate z2 and ym if they exist?
             return cls.from_open_and_short_circuit_tests(
@@ -1077,6 +1297,9 @@ class TransformerParameters(Identifiable, JsonMixin, CatalogueMixin[pd.DataFrame
                 psc=data["psc"],  # Losses during short-circuit test (W)
                 vsc=data["vsc"],  # Voltages on LV side during short-circuit test (%)
                 fn=data.get("fn"),  # Frequency (Hz)
+                z20=z20,  # Zero-sequence series impedance (ohm)
+                ym0=ym0,  # Zero-sequence magnetizing admittance (S)
+                core=data.get("core"),  # The magnetic core of the transformer
                 manufacturer=data.get("manufacturer"),  # The manufacturer of the transformer
                 range=data.get("range"),  # The product range of the transformer
                 efficiency=data.get("efficiency"),  # The efficiency class of the transformer
@@ -1095,6 +1318,9 @@ class TransformerParameters(Identifiable, JsonMixin, CatalogueMixin[pd.DataFrame
                 z2=z2,  # Series impedance (ohm)
                 ym=ym,  # Magnetizing admittance (S)
                 fn=data.get("fn"),  # Frequency (Hz)
+                z20=z20,  # Zero-sequence series impedance (ohm)
+                ym0=ym0,  # Zero-sequence magnetizing admittance (S)
+                core=data.get("core"),  # The magnetic core of the transformer
                 manufacturer=data.get("manufacturer"),  # The manufacturer of the transformer
                 range=data.get("range"),  # The product range of the transformer
                 efficiency=data.get("efficiency"),  # The efficiency class of the transformer
@@ -1115,6 +1341,10 @@ class TransformerParameters(Identifiable, JsonMixin, CatalogueMixin[pd.DataFrame
             "z2": [z2.real, z2.imag],
             "ym": [ym.real, ym.imag],
         }
+        if self._core is not None:  # three-phase
+            data["z20"] = [self._z20.real, self._z20.imag]
+            data["ym0"] = [self._ym0.real, self._ym0.imag]
+            data["core"] = self._core
         if self._fn is not None:
             data["fn"] = self._fn
         if self._has_test_results:

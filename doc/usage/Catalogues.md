@@ -371,8 +371,9 @@ For instance, these parameters filter the catalogue down to a single transformer
 ```pycon
 >>> rlf.TransformerParameters.from_catalogue(efficiency="A0Ak", vg=r"^Y.*$", uhv=15000)
 <TransformerParameters: id='SE Minera A0Ak 50kVA 15/20kV(15) 410V Yzn11', vg='Yzn11', sn=50000,
-uhv=15000, ulv=410, fn=50.0, p0=90.0, i0=0.005, psc=750.0, vsc=0.04, manufacturer='Schneider Electric',
-range='Minera', efficiency='A0Ak', cooling='ONAN', insulation='liquid-immersed'>
+uhv=15000, ulv=410, fn=50.0, p0=90.0, i0=0.005, psc=750.0, vsc=0.04, core='three-limb',
+manufacturer='Schneider Electric', range='Minera', efficiency='A0Ak', cooling='ONAN',
+insulation='liquid-immersed'>
 ```
 
 The `name` filter can be directly used:
@@ -382,8 +383,9 @@ The `name` filter can be directly used:
 ...     name="SE Minera A0Ak 50kVA 15/20kV(15) 410V Yzn11"
 ... )
 <TransformerParameters: id='SE Minera A0Ak 50kVA 15/20kV(15) 410V Yzn11', vg='Yzn11', sn=50000,
-uhv=15000, ulv=410, fn=50.0, p0=90.0, i0=0.005, psc=750.0, vsc=0.04, manufacturer='Schneider Electric',
-range='Minera', efficiency='A0Ak', cooling='ONAN', insulation='liquid-immersed'>
+uhv=15000, ulv=410, fn=50.0, p0=90.0, i0=0.005, psc=750.0, vsc=0.04, core='three-limb',
+manufacturer='Schneider Electric', range='Minera', efficiency='A0Ak', cooling='ONAN',
+insulation='liquid-immersed'>
 ```
 
 In case no or several results match the parameters, an error is raised:

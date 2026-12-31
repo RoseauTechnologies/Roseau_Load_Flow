@@ -105,6 +105,23 @@ class TransformerInsulation(CaseInsensitiveStrEnum):
     """Gas-filled transformer."""
 
 
+class TransformerCore(CaseInsensitiveStrEnum):
+    """The magnetic core of three-phase transformers.
+
+    The core determines the return path of the zero-sequence flux, hence the zero-sequence magnetizing
+    admittance of the transformer. It has no effect on the positive- and negative-sequences.
+    """
+
+    BANK = "bank"
+    """Three single-phase units with independent magnetic circuits."""
+    THREE_LIMB = "three-limb"
+    """A single core with three wound limbs. The zero-sequence flux returns through the oil and the tank."""
+    FOUR_LIMB = "four-limb"
+    """A single core with three wound limbs and one return limb."""
+    FIVE_LIMB = "five-limb"
+    """A single core with three wound limbs and two return limbs."""
+
+
 class TransformerCooling(CaseInsensitiveStrEnum):
     """IEC designations and descriptions of the cooling classes used in power transformers.
 

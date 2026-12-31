@@ -24,7 +24,8 @@ Three-phase transformers are modeled with three separate single-phase non-ideal 
 windings of the individual transformers are connected with different configurations to the high
 voltage (HV) side and to the low voltage (LV) side. The non-ideal transformer losses are represented
 by $\underline{Z_2}$ the series impedances and $\underline{Y_{\mathrm{m}}}$ the magnetizing
-admittances.
+admittances. Transformers with a single magnetic core are modeled by coupling the three units, as
+described in [Magnetic core](#magnetic-core).
 
 ````{tab} European standards
 ```{image}  /_static/Transformer/European_Three_Phase_Transformer.svg
@@ -154,6 +155,97 @@ Where:
 - $\underline{V}$, $\underline{U}$, and $\underline{I}$ are the voltage and current vectors as
   shown in the diagrams above
 - $M$ and $K$ are the transformation and winding matrices defined below
+
+(magnetic-core)=
+
+## Magnetic core
+
+The equations above describe three independent single-phase units. In a transformer with a single
+magnetic core, the fluxes of the three phases are coupled. This coupling only changes the response
+of the windings to the zero-sequence, because the fluxes of the positive- and negative-sequences sum
+to zero and do not need a return path. The same equations are thus used for all the transformers,
+where $\underline{Z_2}$ and $\underline{Y_{\mathrm{m}}}$ are replaced by the matrices:
+
+```{math}
+\begin{aligned}
+  \mathbf{\underline{Z_2}} &= \underline{Z_2} \cdot I_3 +
+    \frac{\underline{Z_{2,0}} - \underline{Z_2}}{3} \cdot 1_3 1_3^\top \\
+  \mathbf{\underline{Y_{\mathrm{m}}}} &= \underline{Y_{\mathrm{m}}} \cdot I_3 +
+    \frac{\underline{Y_{\mathrm{m},0}} - \underline{Y_{\mathrm{m}}}}{3} \cdot 1_3 1_3^\top
+\end{aligned}
+```
+
+$\underline{Z_{2,0}}$ (`z20`) and $\underline{Y_{\mathrm{m},0}}$ (`ym0`) are the zero-sequence
+series impedance and magnetizing admittance of the windings. The best way to get them is a
+zero-sequence test. Each of them is estimated when it is not given.
+
+The estimation of `z20` depends on the LV winding:
+
+- _Delta_ and _Wye_: `z20 = z2`. The zero-sequence current flows in the same windings as during the
+  short-circuit test. This is exact for three single-phase units and a good approximation for a
+  single magnetic core.
+- _Zigzag_: $\underline{Z_{2,0}} = 0.5 \cdot R_2 + 0.15j \cdot X_2$. The zero-sequence current is
+  balanced between the two halves of the LV windings of each limb and does not flow in the HV
+  windings. Only the resistance of the LV windings and the small leakage between their two halves
+  remain. These are typical values, valid for all the magnetic cores.
+
+The estimation of `ym0` depends on the type of the magnetic core, given by the `core` parameter. The
+default is `"three-limb"`, the most common type:
+
+```{list-table}
+:header-rows: 1
+:align: center
+
+* - `core`
+  - Return path of the zero-sequence flux
+  - Estimated `ym0`
+* - `"bank"`
+  - The core of each single-phase unit
+  - $\underline{Y_{\mathrm{m}}}$
+* - `"five-limb"`
+  - Two return limbs
+  - $\approx 7 \cdot \underline{Y_{\mathrm{m}}}$
+* - `"four-limb"`
+  - One return limb
+  - $\approx 9 \cdot \underline{Y_{\mathrm{m}}}$
+* - `"three-limb"`
+  - The oil and the tank
+  - $1 / (0.5j \cdot Z_{\mathrm{b}})$, i.e. a magnetizing impedance of 50%
+```
+
+where $Z_{\mathrm{b}}$ is the base impedance of the HV windings. The value of three-limb cores is the
+typical value of IEC 60076-8. The values of four- and five-limb cores assume typical core dimensions
+and unsaturated return limbs. They overestimate the zero-sequence voltage when it exceeds about 40%
+of the rated voltage. `core` does not change `z20` and has no effect when `ym0` is given.
+
+```{warning}
+Set `core` if you know that a star-star transformer is not of the three-limb type, for example a bank
+of single-phase units or the five-limb and triplex designs that are common in North America. The
+voltage unbalance of _Yyn_ transformers is much higher with these cores, and the default value would
+hide it.
+```
+
+The core has a strong influence on star-star transformers when the zero-sequence current cannot flow
+on the HV side, e.g. _Yyn_ transformers. It has little to no influence when it can circulate in a
+delta winding, when it is canceled by a zigzag winding or when it flows in a well earthed HV network
+(_YNyn_ transformers).
+
+```python
+import roseau.load_flow as rlf
+
+tp = rlf.TransformerParameters.from_open_and_short_circuit_tests(
+    id="Yyn0 250kVA five-limb",
+    vg="Yyn0",
+    sn=250e3,
+    uhv=20e3,
+    ulv=400,
+    i0=1 / 100,
+    p0=300,
+    psc=3250,
+    vsc=4 / 100,
+    core="five-limb",  # <--- "three-limb" by default
+)
+```
 
 ## Matrices
 
