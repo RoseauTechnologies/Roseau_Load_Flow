@@ -369,6 +369,52 @@ def test_dgs_external_grid_star_point(dgs_networks_dir, iintgnd, cgnd, floating_
     assert earthed == ([earthed_element] if earthed_element else [])
 
 
+def test_dgs_transformer_zero_sequence(dgs_networks_dir):
+    data = json.loads((dgs_networks_dir / "MV_LV_Transformer.json").read_text())
+    table = data["TypTr2"]
+    values = dict(zip(table["Attributes"], table["Values"][0], strict=True))
+    values |= {"tr2cn_h": "Y", "nt2ag": 0, "strn": 0.1, "utrn_h": 20, "utrn_l": 0.4}
+    values |= {"uk0tr": 5, "ur0tr": 3, "zx0hl_n": 10, "rtox0_n": 0.75}
+
+    def import_parameters(values):
+        data["TypTr2"] = {"Attributes": list(values), "Values": [list(values.values())]}
+        (tr,) = ElectricalNetwork.from_dgs_dict(data).transformers.values()
+        return tr.parameters
+
+    tp = import_parameters(values)
+    npt.assert_allclose(tp.z20.m, (0.03 + 0.04j) * 400**2 / 100e3)
+    npt.assert_allclose(tp.ym0.m, 1 / ((0.3 + 0.4j) * 20e3**2 / 100e3))
+
+    # The magnetizing impedance is neglected with a delta winding
+    tp = import_parameters(values | {"tr2cn_h": "D", "nt2ag": 11})
+    npt.assert_allclose(tp.z20.m, (0.03 + 0.04j) * 400**2 / 100e3)
+    assert tp.ym0 == tp.ym
+
+    # Unless the type was exported by RLFS, which stores extra data in the description
+    desc = '--roseau-load-flow-data--{"core": "five-limb", "range": "Vegeta"}'
+    tp = import_parameters(values | {"tr2cn_h": "D", "nt2ag": 11, "manuf": "Roseau", "desc:0": desc})
+    npt.assert_allclose(tp.ym0.m, 1 / (3 * (0.3 + 0.4j) * 20e3**2 / 100e3))
+    assert tp.core == "five-limb"
+    assert tp.manufacturer == "Roseau"
+    assert tp.range == "Vegeta"
+
+    # Undefined values
+    tp = import_parameters(values | {"uk0tr": 0, "ur0tr": 0})
+    assert tp.z20 == tp.z2
+    assert tp.core == "three-limb"
+    npt.assert_allclose(tp.ym0.m, 1 / (0.5j * 20e3**2 / 100e3))
+
+    tp = import_parameters(values | {"uk0tr": None, "ur0tr": None, "zx0hl_n": None, "rtox0_n": None})
+    assert tp.z20 == tp.z2
+    assert tp.core == "three-limb"
+
+    # Optional columns
+    tp = import_parameters({k: v for k, v in values.items() if k not in {"uk0tr", "ur0tr", "zx0hl_n", "rtox0_n"}})
+    assert tp.z20 == tp.z2
+    assert tp.core == "three-limb"
+    npt.assert_allclose(tp.ym0.m, 1 / (0.5j * 20e3**2 / 100e3))
+
+
 def test_dgs_regulator_shapes_and_earthing(dgs_regulators_networks_dir):
     def read(name: str) -> ElectricalNetwork:
         with warnings.catch_warnings():

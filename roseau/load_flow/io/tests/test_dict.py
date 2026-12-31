@@ -65,6 +65,16 @@ def remove_results(obj: object, /) -> None:
             remove_results(x)
 
 
+def remove_zero_sequence(net_dict: dict, /) -> None:
+    """Remove the zero-sequence parameters of the transformers.
+
+    They were added in version 5 after the first release (TODO: remove after version 6).
+    """
+    for tp in net_dict["transformers_params"]:
+        for key in ("z20", "ym0", "core"):
+            tp.pop(key, None)
+
+
 def test_to_dict():
     ground = Ground("ground")
     vn = 400 / np.sqrt(3)
@@ -201,6 +211,7 @@ def test_all_converters():
         expected_dict = v3_to_v4_converter(expected_dict)
         expected_dict = v4_to_v5_converter(expected_dict)
     expected_dict["name"] = "Network"  # default name added in current format
+    remove_zero_sequence(net_dict)
     assert_json_close(net_dict, expected_dict)
 
 
@@ -219,6 +230,7 @@ def test_from_dict_v0():
         expected_dict = v3_to_v4_converter(expected_dict)
         expected_dict = v4_to_v5_converter(expected_dict)
     expected_dict["name"] = "Network"  # default name added in current format
+    remove_zero_sequence(net_dict)
     assert_json_close(net_dict, expected_dict)
 
 
@@ -236,6 +248,7 @@ def test_from_dict_v1():
         expected_dict = v3_to_v4_converter(expected_dict)
         expected_dict = v4_to_v5_converter(expected_dict)
     expected_dict["name"] = "Network"  # default name added in current format
+    remove_zero_sequence(net_dict)
     assert_json_close(net_dict, expected_dict)
 
     # Test with `include_results=False`
@@ -249,6 +262,7 @@ def test_from_dict_v1():
         expected_dict_no_results = v3_to_v4_converter(expected_dict_no_results)
         expected_dict_no_results = v4_to_v5_converter(expected_dict_no_results)
     expected_dict_no_results["name"] = "Network"  # default name added in current format
+    remove_zero_sequence(net_dict)
     assert_json_close(net_dict, expected_dict_no_results)
 
 
@@ -274,6 +288,7 @@ def test_from_dict_v2():
         expected_dict = v3_to_v4_converter(expected_dict)
         expected_dict = v4_to_v5_converter(expected_dict)
     expected_dict["name"] = "Network"  # default name added in current format
+    remove_zero_sequence(net_dict)
     assert_json_close(net_dict, expected_dict)
 
     # Test max loading of transformers
@@ -293,6 +308,7 @@ def test_from_dict_v3():
         expected_dict = v3_to_v4_converter(expected_dict)
         expected_dict = v4_to_v5_converter(expected_dict)
     expected_dict["name"] = "Network"  # default name added in current format
+    remove_zero_sequence(net_dict)
     assert_json_close(net_dict, expected_dict)
 
     # Test vector group of transformers

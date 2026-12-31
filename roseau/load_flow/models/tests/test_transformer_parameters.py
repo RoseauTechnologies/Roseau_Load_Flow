@@ -1,3 +1,5 @@
+import itertools
+
 import numpy as np
 import numpy.testing as npt
 import pandas as pd
@@ -730,6 +732,47 @@ def test_from_power_factory():
     assert tp_pwf.cooling == tp_rlf.cooling
     assert tp_pwf.insulation == tp_rlf.insulation
 
+    # Zero-sequence parameters
+    assert tp_pwf.z20 == tp_rlf.z20
+    assert tp_pwf.ym0 == tp_rlf.ym0
+    assert tp_pwf.core == tp_rlf.core == "three-limb"
+    kwargs = {
+        "tech": 3,
+        "sn": 0.1,
+        "uhv": 20,
+        "ulv": 0.4,
+        "uk": 4,
+        "pc": 2.15,
+        "curmg": 2.5,
+        "pfe": 0.21,
+        "uk0": 5,
+        "ur0": 3,
+        "zx0": 10,
+        "rtox0": 0.75,
+    }
+    zb_hv, zb_lv = 20e3**2 / 100e3, 400**2 / 100e3
+    z20, zm0 = (0.03 + 0.04j) * zb_lv, (0.3 + 0.4j) * zb_hv
+    tp = TransformerParameters.from_power_factory("Yyn", vg_hv="Y", vg_lv="yn", phase_shift=0, **kwargs)
+    npt.assert_allclose(tp.z20.m, z20)
+    npt.assert_allclose(tp.ym0.m, 1 / zm0)
+    # The magnetizing impedance is neglected with a delta winding
+    tp = TransformerParameters.from_power_factory("Dyn", vg_hv="D", vg_lv="yn", phase_shift=11, **kwargs)
+    npt.assert_allclose(tp.z20.m, z20)
+    assert tp.ym0 == tp.ym
+    tp = TransformerParameters.from_power_factory("YNd", vg_hv="YN", vg_lv="d", phase_shift=11, **kwargs)
+    npt.assert_allclose(tp.z20.m, 3 * z20)
+    assert tp.ym0 == tp.ym
+    # Undefined values
+    tp = TransformerParameters.from_power_factory("Yyn", vg_hv="Y", vg_lv="yn", phase_shift=0, **(kwargs | {"uk0": 0}))
+    assert tp.z20 == tp.z2
+    assert tp.core == "three-limb"
+    npt.assert_allclose(tp.ym0.m, 1 / (0.5j * zb_hv))
+    tp = TransformerParameters.from_power_factory("Yyn", vg_hv="Y", vg_lv="yn", phase_shift=0, **(kwargs | {"zx0": 0}))
+    npt.assert_allclose(tp.z20.m, z20)
+    npt.assert_allclose(tp.ym0.m, 1 / (0.5j * zb_hv))
+    tp = TransformerParameters.from_power_factory("Yzn", vg_hv="Y", vg_lv="zn", phase_shift=11, **(kwargs | {"uk0": 0}))
+    npt.assert_allclose(tp.z20.m, 0.5 * tp.z2.m.real + 0.15j * tp.z2.m.imag)
+
     # Test single phase (only the technology has been changed)
     tp_pwf = TransformerParameters.from_power_factory(
         id="Transformer 100 kVA Dyn11",
@@ -817,6 +860,9 @@ def test_to_dict():
     assert d.pop("vg") == tp2.vg
     assert d.pop("z2") == [tp2.z2.m.real, tp2.z2.m.imag]
     assert d.pop("ym") == [tp2.ym.m.real, tp2.ym.m.imag]
+    assert d.pop("z20") == [tp2.z20.m.real, tp2.z20.m.imag]
+    assert d.pop("ym0") == [tp2.ym0.m.real, tp2.ym0.m.imag]
+    assert d.pop("core") == tp2.core
     assert d.pop("fn") == tp2.fn.m if tp2.fn is not None else None
     assert d.pop("manufacturer") == tp2.manufacturer
     assert d.pop("range") == tp2.range
@@ -828,6 +874,102 @@ def test_to_dict():
     # Test the from_dict without "p0", ... (only z2 and ym)
     tp3 = TransformerParameters.from_dict(tp2.to_dict())
     assert tp3.to_dict() == tp2.to_dict()
+
+
+def test_zero_sequence_parameters():
+    z2, ym = 0.01 + 0.04j, 1e-6 - 5e-6j
+
+    zb = 20e3**2 / 250e3
+
+    # By default, a three-limb core
+    tp = TransformerParameters("TP", vg="Yyn0", uhv=20e3, ulv=400, sn=250e3, z2=z2, ym=ym)
+    assert tp.core == "three-limb"
+    npt.assert_allclose(tp.z20.m, z2)
+    npt.assert_allclose(tp.ym0.m, 1 / (0.5j * zb))
+    tp_dict = tp.to_dict()
+    assert TransformerParameters.from_dict(tp_dict).to_dict() == tp_dict
+    for key in ("z20", "ym0", "core"):  # Files saved before the addition of the zero-sequence parameters
+        del tp_dict[key]
+    assert TransformerParameters.from_dict(tp_dict).to_dict() == tp.to_dict()
+    # The missing parameters are estimated independently
+    tp = TransformerParameters("TP", vg="Yyn0", uhv=20e3, ulv=400, sn=250e3, z2=z2, ym=ym, ym0=ym)
+    assert tp.core == "three-limb"
+    npt.assert_allclose(tp.z20.m, z2)
+    npt.assert_allclose(tp.ym0.m, ym)
+    assert TransformerParameters.from_dict(tp.to_dict()).to_dict() == tp.to_dict()
+    tp = TransformerParameters("TP", vg="Yyn0", uhv=20e3, ulv=400, sn=250e3, z2=z2, ym=ym, z20=0.02)
+    assert tp.core == "three-limb"
+    npt.assert_allclose(tp.z20.m, 0.02)
+    npt.assert_allclose(tp.ym0.m, 1 / (0.5j * zb))
+    # The other types of transformers have no core type
+    for vg in ("Ii0", "Iii0"):
+        tp = TransformerParameters("TP", vg=vg, uhv=20e3, ulv=400, sn=250e3, z2=z2, ym=ym)
+        assert tp.core is None
+        assert not {"z20", "ym0", "core"} & set(tp.to_dict())
+
+    # Estimated from the core
+    for core, expected_ym0 in (
+        ("bank", ym),
+        ("three-limb", 1 / (0.5j * zb)),
+        ("four-limb", ym * 8.8),
+        ("five-limb", ym * 7.06015),
+    ):
+        tp = TransformerParameters("TP", vg="Yyn0", uhv=20e3, ulv=400, sn=250e3, z2=z2, ym=ym, core=core)
+        assert tp.core == core
+        npt.assert_allclose(tp.z20.m, z2)
+        npt.assert_allclose(tp.ym0.m, expected_ym0, rtol=1e-6)
+    tp = TransformerParameters("TP", vg="Dyn11", uhv=20e3, ulv=400, sn=250e3, z2=z2, ym=ym, core="Three Limb")
+    npt.assert_allclose(tp.ym0.m, 1 / (1.5j * zb))
+
+    # The series impedance of zigzag LV windings does not depend on the core
+    for vg, core in itertools.product(("Yzn11", "YNzn5", "Dz0"), (None, "bank", "three-limb", "five-limb")):
+        tp = TransformerParameters("TP", vg=vg, uhv=20e3, ulv=400, sn=250e3, z2=z2, ym=ym, core=core)
+        npt.assert_allclose(tp.z20.m, 0.005 + 0.006j)
+        assert TransformerParameters.from_dict(tp.to_dict()).z20 == tp.z20
+    tp = TransformerParameters("TP", vg="Yzn11", uhv=20e3, ulv=400, sn=250e3, z2=z2, ym=ym, z20=z2)
+    npt.assert_allclose(tp.z20.m, z2)
+    assert TransformerParameters.from_dict(tp.to_dict()).z20 == tp.z20
+
+    # Explicit values take precedence
+    tp = TransformerParameters(
+        "TP",
+        vg="Yyn0",
+        uhv=20e3,
+        ulv=400,
+        sn=250e3,
+        z2=z2,
+        ym=ym,
+        z20=Q_(20, "mohm"),
+        ym0=Q_(-3j, "uS"),
+        core="three-limb",
+    )
+    npt.assert_allclose(tp.z20.m, 0.02)
+    npt.assert_allclose(tp.ym0.m, -3e-6j)
+    tp_dict = tp.to_dict()
+    assert tp_dict["z20"] == [0.02, 0.0]
+    assert tp_dict["core"] == "three-limb"
+    assert TransformerParameters.from_dict(tp_dict).to_dict() == tp_dict
+
+    # From tests
+    tp = TransformerParameters.from_open_and_short_circuit_tests(
+        "TP", vg="YNyn0", uhv=20e3, ulv=400, sn=250e3, p0=300, i0=0.01, psc=3250, vsc=0.04, z20=0.02, core="five-limb"
+    )
+    npt.assert_allclose(tp.z20.m, 0.02)
+    npt.assert_allclose(tp.ym0.m, tp.ym.m * 7.06015, rtol=1e-6)
+    assert TransformerParameters.from_dict(tp.to_dict()).to_dict() == tp.to_dict()
+
+    # Errors
+    with pytest.raises(RoseauLoadFlowException) as e:
+        TransformerParameters("TP", vg="Yyn0", uhv=20e3, ulv=400, sn=250e3, z2=z2, ym=ym, z20=0)
+    assert e.value.code == RoseauLoadFlowExceptionCode.BAD_TRANSFORMER_IMPEDANCE
+    assert e.value.msg == "Transformer parameters 'TP' has a null zero-sequence series impedance z20."
+    with pytest.raises(RoseauLoadFlowException) as e:
+        TransformerParameters("TP", vg="Ii0", uhv=20e3, ulv=400, sn=250e3, z2=z2, ym=ym, core="three-limb")
+    assert e.value.code == RoseauLoadFlowExceptionCode.BAD_TRANSFORMER_PARAMETERS
+    assert e.value.msg == (
+        "Transformer parameters 'TP' with vector group 'Ii0' cannot have zero-sequence parameters "
+        "or a magnetic core type: z20, ym0 and core are only for three-phase transformers."
+    )
 
 
 def test_ideal_transformer():

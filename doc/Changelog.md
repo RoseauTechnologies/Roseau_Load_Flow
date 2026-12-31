@@ -21,6 +21,20 @@ og:description: See what's new in the latest release of Roseau Load Flow !
 
 ## Unreleased
 
+- {gh-pr}`534` Three-phase transformers now have zero-sequence parameters, `z20` and `ym0`, and a
+  magnetic `core` type (three single-phase units or a single three-, four- or five-limb core) in
+  `rlf.TransformerParameters`. They are also imported from PowerFactory, from DGS files and with the
+  optional arguments `uk0`, `ur0`, `zx0` and `rtox0` of
+  `rlf.TransformerParameters.from_power_factory`. See
+  [Magnetic core](models/Transformer/Three_Phase_Transformer.md#magnetic-core).
+
+  This changes the unbalanced results of some transformers. The results of _Dyn_ transformers do not
+  change, unless they are imported from PowerFactory with specific zero-sequence parameters.
+  - _Yyn_, _YNyn_ and _YNd_ transformers now have a three-limb core by default. They were modeled as
+    three single-phase units, which is still possible with `core="bank"`. The difference is large for
+    _Yyn_ transformers, whose voltage unbalance was overestimated.
+  - The zero-sequence series impedance of the transformers with a zigzag LV winding was overestimated.
+
 - {gh-pr}`533` Improve the import of PowerFactory DGS files:
   - The import is several times faster, as the data is no longer converted to pandas dataframes.
   - The tap of the transformers now takes into account the side (`tap_side`) and the neutral

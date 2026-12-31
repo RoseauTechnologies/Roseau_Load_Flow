@@ -51,7 +51,14 @@ from roseau.load_flow.models import (
 )
 from roseau.load_flow.network import ElectricalNetwork
 from roseau.load_flow.sym import ALPHA, ALPHA2, NegativeSequence, PositiveSequence, ZeroSequence
-from roseau.load_flow.types import Insulator, LineType, Material, TransformerCooling, TransformerInsulation
+from roseau.load_flow.types import (
+    Insulator,
+    LineType,
+    Material,
+    TransformerCooling,
+    TransformerCore,
+    TransformerInsulation,
+)
 from roseau.load_flow.units import Q_, ureg
 from roseau.load_flow.utils import show_versions
 
@@ -116,6 +123,7 @@ __all__ = [
     "Material",
     "Insulator",
     "TransformerCooling",
+    "TransformerCore",
     "TransformerInsulation",
     # License
     "activate_license",

@@ -119,12 +119,14 @@ def tp_to_typ_tr2(transformer_params: Iterable[TransformerParameters], fid_count
     for tp in transformer_params:
         desc0 = generate_extra_rlf_data(
             {
+                "core": tp.core,
                 "range": tp.range,
                 "efficiency": tp.efficiency,
                 "cooling": tp.cooling,
                 "insulation": tp.insulation,
             }
         )
+        uk0, ur0, zx0, rtox0 = tp._to_pwf_zero_sequence()
         frnom = tp._fn
         if frnom is None:
             warn_external(f"Transformer parameters {tp.id!r} has no nominal frequency. Setting it to 50 Hz.")
@@ -145,12 +147,12 @@ def tp_to_typ_tr2(transformer_params: Iterable[TransformerParameters], fid_count
                 tp._ulv / 1e3,  # utrn_l (kV)
                 tp.vsc.m * 100,  # uktr (percent)
                 tp.psc.m / 1e3,  # pcutr (kW)
-                0,  # uk0tr TODO
-                0,  # ur0tr TODO
+                uk0 * 100,  # uk0tr (percent)
+                ur0 * 100,  # ur0tr (percent)
                 tp.p0.m / 1e3,  # pfe (kW)
                 tp.i0.m * 100,  # curmg (percent)
-                100,  # zx0hl_n
-                0,  # rtox0_n
+                zx0,  # zx0hl_n
+                rtox0,  # rtox0_n
                 0,  # tapchtype
                 TRANSFORMER_TAP_SIDE_REVERSE["LV"],  # tap_side, RLF only supports a LV-side tap changer
                 DU_TAP,  # dutap

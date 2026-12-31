@@ -261,6 +261,8 @@ class Transformer(AbstractBranch["TransformerSide", "CyTransformer"]):
         if parameters.type in ("single-phase", "center-tapped"):
             k *= parameters.orientation
         self._cy_element.update_transformer_parameters(z2, ym, k * tap)
+        if parameters.type == "three-phase":
+            self._cy_element.update_zero_sequence_parameters(parameters._z20, parameters._ym0)
 
     def _compute_phases_three(
         self,

@@ -4,12 +4,17 @@ from typing import Final, Self
 from roseau.load_flow import RoseauLoadFlowException, RoseauLoadFlowExceptionCode
 from roseau.load_flow import TransformerParameters as MultiTransformerParameters
 from roseau.load_flow.constants import CLOCK_PHASE_SHIFT
+from roseau.load_flow.types import TransformerCore
 
 logger = logging.getLogger(__name__)
 
 
 class TransformerParameters(MultiTransformerParameters):
-    """Parameters that define electrical models of three-phase transformers."""
+    """Parameters that define electrical models of three-phase transformers.
+
+    The zero-sequence parameters ``z20`` and ``ym0`` and the magnetic ``core`` type have no effect on
+    the load flow of balanced networks. They are kept for the conversion to other formats.
+    """
 
     is_multi_phase: Final = False  # type: ignore
 
@@ -34,6 +39,12 @@ class TransformerParameters(MultiTransformerParameters):
         "Yy10", "YNy10", "Yyn10", "YNyn10",
     }
     # fmt: on
+
+    @property
+    def core(self) -> TransformerCore:
+        """The magnetic core of the transformer (three single-phase units, three-limb, ...)."""
+        assert self._core is not None  # always three-phase
+        return self._core
 
     @property
     def kd(self) -> complex:
