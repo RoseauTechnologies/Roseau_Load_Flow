@@ -155,6 +155,7 @@ def network_from_dgs(data: Mapping[str, Any], /, use_name_as_id: bool = False) -
         transformers=transformers.values(),
         switches=switches.values(),
         regulators=regulators.values(),
+        earthed_star_points=earthed_star_points,
         sources={k: v for k, v in sources.items() if k not in separate_star_points},
         potential_refs=potential_refs,
         ground_connections=ground_connections,
@@ -190,6 +191,7 @@ def _add_potential_refs_and_ground_connections(  # noqa: C901
     transformers: Iterable[Transformer],
     switches: Iterable[Switch],
     regulators: Iterable[VoltageRegulator],
+    earthed_star_points: list[VoltageRegulator],
     sources: dict[Id, VoltageSource],
     potential_refs: dict[Id, PotentialRef],
     ground_connections: dict[Id, GroundConnection],
@@ -229,7 +231,9 @@ def _add_potential_refs_and_ground_connections(  # noqa: C901
                     if "n" in vs.bus._phases:
                         gc = GroundConnection(id=f"gc (source {vs.id!r})", element=vs.bus, ground=ground)
                         ground_connections[gc.id] = gc
-                    else:
+                    elif connected_component.isdisjoint(earthed_star_points):
+                        # Otherwise earth_star_points will connect this component to the
+                        # ground reference and a reference at the ABC source would duplicate it.
                         pref = PotentialRef(id=f"pref (source {vs.id!r})", element=vs.bus)
                         potential_refs[pref.id] = pref
                     has_potential_ref = True

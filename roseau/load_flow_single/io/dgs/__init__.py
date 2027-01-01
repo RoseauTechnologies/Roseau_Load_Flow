@@ -192,7 +192,13 @@ def network_to_dgs(en: "ElectricalNetwork") -> JsonDict:
     net_fid: str = next(iter_dgs_values(elm_net, "FID"))
 
     # Buses
-    elm_term = buses_to_elm_term(en.buses.values(), fid_counter=fid_counter, fold_id=net_fid)
+    # A wye regulator carries its neutral through both terminals.
+    neutral_buses = {
+        bus.id for rg in en.regulators.values() if rg.parameters.config == "wye" for bus in (rg.bus1, rg.bus2)
+    }
+    elm_term = buses_to_elm_term(
+        en.buses.values(), fid_counter=fid_counter, fold_id=net_fid, neutral_buses=neutral_buses
+    )
     term_fid_by_id = get_id_to_fid_map(elm_term)
 
     # Types
@@ -250,13 +256,13 @@ def network_to_dgs(en: "ElectricalNetwork") -> JsonDict:
         )
         for sw in en.switches.values()
     }
-    voltreg_sta_cubic = {
-        rg.id: (
-            add_sta_cubic_value(term_fid_by_id[rg.bus1.id], 0, "abc", fid_counter, sta_cubic),
-            add_sta_cubic_value(term_fid_by_id[rg.bus2.id], 1, "abc", fid_counter, sta_cubic),
+    voltreg_sta_cubic = {}
+    for rg in en.regulators.values():
+        phases = "abcN" if rg.parameters.config == "wye" else "abc"
+        voltreg_sta_cubic[rg.id] = (
+            add_sta_cubic_value(term_fid_by_id[rg.bus1.id], 0, phases, fid_counter, sta_cubic),
+            add_sta_cubic_value(term_fid_by_id[rg.bus2.id], 1, phases, fid_counter, sta_cubic),
         )
-        for rg in en.regulators.values()
-    }
     xnet_sta_cubic = {
         src.id: add_sta_cubic_value(term_fid_by_id[src.bus.id], 0, "abc", fid_counter, sta_cubic)
         for src in en.sources.values()

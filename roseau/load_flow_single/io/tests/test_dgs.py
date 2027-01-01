@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 import shapely
 
+import roseau.load_flow as rlf
 import roseau.load_flow_single as rlfs
 from roseau.load_flow.exceptions import RoseauLoadFlowException, RoseauLoadFlowExceptionCode
 from roseau.load_flow.testing import assert_json_close
@@ -221,6 +222,23 @@ def _create_regulator_network(config: str = "wye") -> rlfs.ElectricalNetwork:
     )
     rlfs.PowerLoad("Load", bus=bus2, power=4e6 + 1e6j)
     return rlfs.ElectricalNetwork.from_element(bus0, name="Regulator Net", crs="EPSG:4326")
+
+
+@pytest.mark.parametrize(("config", "phases"), (("wye", "abcn"), ("closed-delta", "abc")))
+def test_regulator_export_to_multiphase(config, phases):
+    data = _create_regulator_network(config=config).to_dgs_dict()
+    en = rlf.ElectricalNetwork.from_dgs_dict(data, use_name_as_id=True)
+
+    assert en.regulators["Regulator"].phases == phases
+    assert en.buses["Bus 1"].phases == en.buses["Bus 2"].phases == phases
+    assert en.buses["Source Bus"].phases == "abc"
+    (rg,) = (dict(zip(data["ElmVoltreg"]["Attributes"], v, strict=True)) for v in data["ElmVoltreg"]["Values"])
+    assert rg["cneutcon"] == int(config == "wye")
+    for values in data["StaCubic"]["Values"]:
+        cubic = dict(zip(data["StaCubic"]["Attributes"], values, strict=True))
+        if cubic["obj_id"] == rg["FID"]:
+            assert cubic["nphase"] == 3
+            assert cubic["cPhInfo"] == ("abcN" if config == "wye" else "abc")
 
 
 def test_to_from_dgs_roundtrip_with_regulator():

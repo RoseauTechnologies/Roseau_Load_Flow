@@ -234,7 +234,7 @@ def regulators_to_elm_voltreg(
                 0,  # outserv
                 geom.y,  # GPSlat
                 geom.x,  # GPSlon
-                0,  # cneutcon
+                1 if regulator.parameters.config == "wye" else 0,  # cneutcon
                 0,  # cgnd: earthed star point
                 1,  # ntrcn: automatic tap changing
                 1,  # i_cont: continuous
